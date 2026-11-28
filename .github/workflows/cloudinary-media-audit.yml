@@ -1,6 +1,12 @@
 name: Cloudinary Media Audit
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - chore/cloudinary-image-audit
+    paths:
+      - '.github/workflows/cloudinary-media-audit.yml'
+      - 'scripts/cloudinary-image-audit.js'
 permissions:
   contents: read
 concurrency:
