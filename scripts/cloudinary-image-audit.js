@@ -14,7 +14,11 @@ async function retry(fn) {
 async function audit() {
   if (process.env.MEDIA_AUDIT_READ_ONLY !== 'true') throw new Error('Explicit read-only audit opt-in required');
   const { CLOUDINARY_CLOUD_NAME, CLOUDINARY_KEY, CLOUDINARY_SECRET } = process.env;
-  if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_KEY || !CLOUDINARY_SECRET) throw new Error('Missing Cloudinary configuration');
+  const missing = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_KEY', 'CLOUDINARY_SECRET'].filter(name => !process.env[name]?.trim());
+  if (missing.length) {
+    console.error('[media-audit] missing configuration:', missing.join(', '));
+    throw new Error('Missing Cloudinary configuration');
+  }
   cloudinary.config({cloud_name:CLOUDINARY_CLOUD_NAME,api_key:CLOUDINARY_KEY,api_secret:CLOUDINARY_SECRET});
   const assets = new Map(), cursors = new Set();
   let cursor, pages = 0;
