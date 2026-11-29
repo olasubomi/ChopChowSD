@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/cloudinary-media-audit.yml'
       - 'scripts/cloudinary-image-audit.js'
+      - 'scripts/cloudinary-url-validation.js'
+      - 'scripts/media-audit-targets.json'
 permissions:
   contents: read
 concurrency:
@@ -37,10 +39,14 @@ jobs:
           CLOUDINARY_KEY: ${{ secrets.CLOUDINARY_KEY }}
           CLOUDINARY_SECRET: ${{ secrets.CLOUDINARY_SECRET }}
         run: node scripts/cloudinary-image-audit.js
+      - name: Validate replacement image URLs
+        run: node scripts/cloudinary-url-validation.js
       - name: Save inventory report
         uses: actions/upload-artifact@v6
         with:
           name: cloudinary-inventory
-          path: cloudinary-inventory.json
+          path: |
+            cloudinary-inventory.json
+            cloudinary-url-validation.json
           if-no-files-found: error
           retention-days: 3
