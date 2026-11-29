@@ -699,10 +699,10 @@ class ItemService {
     }
   }
 
-  static async getItemForOneUser(userId, res) {
+  static async getItemForOneUser(userId, scope) {
     console.log(userId, 'userid')
     try {
-      return await getItemsForAUser(userId)
+      return await getItemsForAUser(userId, scope)
     } catch (error) {
       console.log(error)
     }
