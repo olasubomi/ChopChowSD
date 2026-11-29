@@ -276,6 +276,8 @@ class ItemService {
 
 
         if (query?.action == 'update') {
+          if (!query.editFilter?._id || !query.editFilter?.user) throw new Error('Missing authorized edit scope');
+          delete payload.item_status;
           return await updateItem(query.editFilter, payload)
         } else {
           return await createItem(payload);
@@ -455,6 +457,8 @@ class ItemService {
         console.log(payload, files, 'payoload')
         console.log(query, 'query?.action')
         if (query?.action === 'update') {
+          if (!query.editFilter?._id || !query.editFilter?.user) throw new Error('Missing authorized edit scope');
+          delete payload.item_status;
           return await updateItem(query.editFilter, payload)
         } else {
           return await createItem(payload);
