@@ -2,6 +2,8 @@ name: Item lifecycle tests
 on:
   pull_request:
     paths:
+      - 'model/item.js'
+      - 'model/itemContent.js'
       - 'utils/itemLifecycle.js'
       - 'utils/authentication/itemAccess.js'
       - 'routes/item.js'
@@ -25,6 +27,8 @@ jobs:
           package-manager-cache: false
       - run: node --test tests/itemLifecycle.test.js
       - run: |
+          node --check model/item.js
+          node --check model/itemContent.js
           node --check routes/item.js
           node --check controllers/ItemController/item.controller.js
           node --check repository/item.js
