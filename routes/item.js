@@ -2,7 +2,7 @@ const ItemController = require("../controllers/ItemController/item.controller");
 const verifyAuthentication = require("../utils/authentication/2.verifyTokenAuthenticator.js");
 const { transformObject, storage } = require("../utils/middleware");
 const express = require("express");
-const { optionalItemActor, requireItemActor, requireCatalogModerator } = require("../utils/authentication/itemAccess");
+const { optionalItemActor, requireItemActor, requireCatalogModerator, authorizeItemEdit, authorizeItemDelete } = require("../utils/authentication/itemAccess");
 const router = express.Router();
 const multer = require('multer');
 const { uploadToCloudinary } = require('../utils/middleware/multer-s3-middleware.js');
@@ -24,7 +24,8 @@ router.get('/filter/:name', ItemController.filterItem)
 
 router.post(
   "/",
-  verifyAuthentication,
+  requireItemActor,
+  authorizeItemEdit,
   uploadToCloudinary.fields(
     [
       { name: "item_images", maxCount: 4 },
@@ -57,7 +58,7 @@ router.post("/item-control", requireItemActor, requireCatalogModerator, ItemCont
 
 router.get("/users/:userId", requireItemActor, ItemController.getOneUserItem);
 
-router.delete("/delete/:itemId", verifyAuthentication, ItemController.deleteItem);
+router.delete("/delete/:itemId", requireItemActor, authorizeItemDelete, ItemController.deleteItem);
 
 router.post("/comments", verifyAuthentication, ItemController.updateComment);
 
