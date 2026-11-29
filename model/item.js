@@ -160,6 +160,8 @@ function validateItemMeal(item) {
 
     meal_image_or_video_content6: Joi.string().optional(),
 
+    meal_prep_time: Joi.string().optional(),
+
     meal_cook_time: Joi.string().optional(),
 
     meal_chef: Joi.string().optional(),
