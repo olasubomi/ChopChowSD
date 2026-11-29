@@ -23,7 +23,10 @@ const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
 module.exports = {
   createItem: async (req, res) => {
     try {
-      const item = await ItemService.createItem(req.body, req.files, res, req.query);
+      req.body.user = String(req.itemActor._id);
+      const item = await ItemService.createItem(req.body, req.files, res, { ...req.query, editFilter: req.itemEditFilter });
+      if (res.headersSent) return;
+      if (!item) return res.status(409).json({ message: "Item could not be saved" });
       if (item) {
         res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(item));
       } else {
@@ -31,7 +34,7 @@ module.exports = {
       }
     } catch (error) {
       return res
-        .status(error.code || Response.HTTP_INTERNAL_SERVER_ERROR)
+        .status(error?.code || Response.HTTP_INTERNAL_SERVER_ERROR)
         .json(new ErrorResponse(error));
     }
   },
@@ -271,14 +274,14 @@ module.exports = {
 
   deleteItem: async (req, res) => {
     try {
-      const body = { itemId: req.params.itemId }
+      const body = { itemId: req.params.itemId, scope: req.itemDeleteScope }
       const itemDelete = await ItemService.deleteItem(body, res);
-      if (itemDelete) {
+      if (itemDelete?.deletedCount === 1) {
         res
           .status(Response.HTTP_ACCEPTED)
           .json(new SuccessResponse("Item deleted Successfully!"));
       } else {
-        throw itemDelete;
+        return res.status(404).json({ message: 'Item not found or deletion not permitted' });
       }
     } catch (error) {
       console.log(error);
