@@ -1,0 +1,52 @@
+name: Cloudinary Media Audit
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - chore/cloudinary-image-audit
+    paths:
+      - '.github/workflows/cloudinary-media-audit.yml'
+      - 'scripts/cloudinary-image-audit.js'
+      - 'scripts/cloudinary-url-validation.js'
+      - 'scripts/media-audit-targets.json'
+permissions:
+  contents: read
+concurrency:
+  group: cloudinary-media-audit
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/chore/cloudinary-image-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install isolated audit dependency
+        run: |
+          mkdir -p "$RUNNER_TEMP/media-audit"
+          npm install --prefix "$RUNNER_TEMP/media-audit" --ignore-scripts --no-audit --no-fund cloudinary@2.5.1
+      - name: Inventory Cloudinary assets
+        env:
+          NODE_PATH: ${{ runner.temp }}/media-audit/node_modules
+          MEDIA_AUDIT_READ_ONLY: 'true'
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          CLOUDINARY_KEY: ${{ secrets.CLOUDINARY_KEY }}
+          CLOUDINARY_SECRET: ${{ secrets.CLOUDINARY_SECRET }}
+        run: node scripts/cloudinary-image-audit.js
+      - name: Validate replacement image URLs
+        run: node scripts/cloudinary-url-validation.js
+      - name: Save inventory report
+        uses: actions/upload-artifact@v6
+        with:
+          name: cloudinary-inventory
+          path: |
+            cloudinary-inventory.json
+            cloudinary-url-validation.json
+          if-no-files-found: error
+          retention-days: 3
