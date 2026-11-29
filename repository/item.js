@@ -1,5 +1,6 @@
 const { filter } = require("bluebird");
 const { Item } = require("../model/item");
+const { buildPublicItemSearch } = require("../utils/itemLifecycle");
 const { NotificationService } = require("./notificationService");
 const {
   notifications,
@@ -177,28 +178,7 @@ const getOneUserItem = async (filter) => {
 
 const filterItem = async (filter, query = {}) => {
   try {
-    return await Item.find({
-      $or: [
-        {
-          ingredeints_in_item: {
-            $exists: true,
-            $ne: [],
-            $elemMatch: {
-              item_name: filter,
-            },
-          },
-        },
-        {
-          item_name: { $regex: filter, $options: "i" },
-          item_status: {
-            $elemMatch: {
-              status: "Public",
-            },
-          },
-          ...query,
-        },
-      ]
-    })
+    return await Item.find(buildPublicItemSearch(filter, query))
       .populate('store_available user inventories');
 
   } catch (error) {
