@@ -34,6 +34,9 @@ function requireCatalogModerator(req, res, next) {
 }
 
 async function authorizeItemEdit(req, res, next) {
+  if (req.query.action !== undefined && !["create", "update"].includes(req.query.action)) {
+    return res.status(400).json({ message: "Invalid item action" });
+  }
   if (req.query.action !== "update") return next();
   if (typeof req.query._id !== "string" || !isValidObjectId(req.query._id)) {
     return res.status(400).json({ message: "Invalid item ID" });
