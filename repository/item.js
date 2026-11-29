@@ -61,11 +61,7 @@ const getItems = async (page, filter) => {
     query.item_type = { $in: filter.type.split(",") };
   }
   if (filter.status !== "all" && Boolean(filter.status)) {
-    query.item_status = {
-      $elemMatch: {
-        status: filter.status,
-      },
-    };
+    query["item_status.0.status"] = filter.status;
   }
 
   let getPaginate = await paginate(page, {
@@ -85,7 +81,8 @@ const getItems = async (page, filter) => {
       .sort(sort)
       .limit(getPaginate.limit)
       .skip(getPaginate.skip)
-      .populate("item_categories item_description user")
+      .populate("item_categories item_description")
+      .populate("user", "first_name last_name username profile_picture")
       .populate("store_available")
       .populate({
         path: "inventories",
@@ -179,7 +176,8 @@ const getOneUserItem = async (filter) => {
 const filterItem = async (filter, query = {}) => {
   try {
     return await Item.find(buildPublicItemSearch(filter, query))
-      .populate('store_available user inventories');
+      .populate('store_available inventories')
+      .populate('user', 'first_name last_name username profile_picture');
 
   } catch (error) {
     console.log(error);
@@ -189,13 +187,14 @@ const filterItem = async (filter, query = {}) => {
 const getUserItems = async (data) => {
   try {
     const { type, page, limit, user, filterBy = {} } = data;
-    let getPaginate = await paginate2(page, { type, limit, user });
+    let getPaginate = await paginate2(page, { type, limit, user, filterBy });
     const itemResponse = await Item.find({
       item_type: { $in: type.split(",") },
       user: user,
       ...filterBy,
     })
-      .populate("item_categories item_description user inventories")
+      .populate("item_categories item_description inventories")
+      .populate("user", "first_name last_name username profile_picture")
       .skip(getPaginate.skip)
       .limit(getPaginate.limit);
     return { items: itemResponse, count: getPaginate.docCount };
@@ -212,10 +211,11 @@ const getCategoryItems = async (filter) => {
   }
 };
 
-const getItemsForAUser = async (userId) => {
+const getItemsForAUser = async (userId, scope = {}) => {
   try {
     return await Item.find({
       user: userId,
+      ...scope,
     });
   } catch (error) {
     console.log(error);
@@ -317,6 +317,7 @@ const paginate2 = async (page, filter) => {
   const docCount = await Item.countDocuments({
     item_type: { $in: filter.type.split(",") },
     user: filter.user,
+    ...filter.filterBy,
   });
   if (docCount < skip) {
     skip = (page - 1) * limit;
