@@ -198,6 +198,7 @@ module.exports = {
       const categoryItems = await ItemService.getOneItem(
         {
           item_name: req.params.name,
+          ...(typeof req.query._id === 'string' ? { _id: req.query._id } : {}),
           ...detailScope(req.itemActor)
         },
         res
