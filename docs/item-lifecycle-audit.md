@@ -22,3 +22,8 @@ Approved states: Draft (unfinished), Private (complete personal item), Pending (
 4. Review legacy migration separately; no production changes without approval.
 
 This PR only addresses public search and documents remaining findings. Do not enable Private or account drafts until access-control gates pass.
+
+## Access guard implementation (PR #234)
+- Database-backed admin role (user_type includes admin), verified token identity for create, scoped list/detail/user reads, public-only store/category reads and public search. Public user population limited to profile fields. Existing admin list and explicit creator filter retained.
+- Creator-only edits of Draft/Private/Rejected guarded before uploads and at update; ordinary edits preserve status. Public/Pending edits temporarily return conflict until revision support is implemented. Admin deletion remains allowed; creator deletion scoped to Draft/Private/Rejected. Missing-status legacy items need separate review.
+- Unit tests and syntax checks run in dedicated PR workflow. Integration tests still required; no merge until review of compatibility and full release gates. Current moderation status guard preserves legacy admin workflow; it is not yet the final consent/transition policy. Related catalog entities, inventory/grocery references, token issuance/refresh, public nested dependencies, personal search, draft sync and revisions remain open. No production changes.
