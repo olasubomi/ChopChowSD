@@ -1,6 +1,11 @@
 name: Performance baseline
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [staging-main]
+    paths:
+      - scripts/performance-baseline.js
+      - .github/workflows/performance-baseline.yml
   push:
     branches: [chore/performance-baseline]
     paths:
@@ -13,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   benchmark:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'chore/performance-baseline')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
