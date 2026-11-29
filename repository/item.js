@@ -245,6 +245,7 @@ const updateControl = async (payload) => {
 const deleteItem = async (payload) => {
   return await Item.deleteOne({
     _id: payload.itemId,
+    ...payload.scope,
   });
 };
 
