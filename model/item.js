@@ -1,6 +1,7 @@
 const Joi = require("joi");
 Joi.objectId = require("joi-objectid")(Joi);
 const mongoose = require("mongoose");
+const { itemContentFields } = require("./itemContent");
 const {
   products,
   meals,
@@ -9,19 +10,7 @@ const {
 
 const itemSchema = new mongoose.Schema(
   {
-    item_name: { type: String, required: true },
-
-    item_images: [{ type: String }],
-
-    itemImage0: { type: String },
-
-    itemImage1: { type: String },
-
-    itemImage2: { type: String },
-
-    itemImage3: { type: String },
-
-    item_intro: { type: String },
+    ...itemContentFields(),
 
     item_available: { type: Boolean },
 
@@ -30,23 +19,13 @@ const itemSchema = new mongoose.Schema(
       message: String,
     },
 
-    item_categories: [{ type: mongoose.Types.ObjectId, ref: "Category" }],
-
     item_price: { type: String },
 
     total_rating: { type: Number, required: false, default: 0 },
 
     average_rating: { type: Number, required: false, default: 0 },
 
-    hidden_ingredients_in_product: [{ type: String }],
-
     item_price: { type: Number },
-
-    item_type: {
-      type: String,
-      enum: ["Meal", "Product", "Utensil", "Other"],
-      required: true,
-    },
 
     store_available: [{ type: mongoose.Types.ObjectId, ref: "Supplier" }],
 
@@ -101,52 +80,12 @@ const itemSchema = new mongoose.Schema(
 
     average_rating: { type: Number, default: 0 },
 
-    formatted_ingredients: [{ type: String }],
-
     user: { type: mongoose.Types.ObjectId, ref: "User" },
-
-    product_size: { type: String },
 
     product_alternatives: [{ type: String }],
 
     meals_including_product: [{ type: String }],
 
-    product_description: [{ type: String }],
-
-    hidden_ingredients_in_product: [{ type: String }],
-
-    meal_prep_time: { type: String },
-
-    meal_cook_time: { type: String },
-
-    meal_chef: { type: String },
-
-    meal_servings: { type: String },
-
-    meal_formatted_instructions: [{ type: Object }],
-
-    meal_kitchen_utensils: [{ type: String }],
-
-    meal_tips: [{ type: String }],
-
-    meal_image_or_video_content1: { type: String },
-
-    meal_image_or_video_content2: { type: String },
-
-    meal_image_or_video_content3: { type: String },
-
-    meal_image_or_video_content4: { type: String },
-
-    meal_image_or_video_content5: { type: String },
-
-    meal_image_or_video_content6: { type: String },
-
-    item_description: [
-      {
-        type: mongoose.Types.ObjectId,
-        ref: "item_description",
-      },
-    ],
   },
   { timestamps: true }
 );
@@ -220,8 +159,6 @@ function validateItemMeal(item) {
     meal_image_or_video_content5: Joi.string().optional(),
 
     meal_image_or_video_content6: Joi.string().optional(),
-
-    meal_prep_time: Joi.string().optional(),
 
     meal_cook_time: Joi.string().optional(),
 
