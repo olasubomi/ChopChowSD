@@ -37,8 +37,6 @@ function itemContentFields() {
 
     meal_prep_time: { type: String },
 
-    meal_prep_time: Joi.string().optional(),
-
     meal_cook_time: { type: String },
 
     meal_chef: { type: String },
