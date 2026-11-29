@@ -17,4 +17,20 @@ function buildPublicItemSearch(name, query = {}) {
   };
 }
 
-module.exports = { ITEM_STATUSES, buildPublicItemSearch };
+function isCatalogAdmin(actor) {
+  return Array.isArray(actor?.user_type) && actor.user_type.includes("admin");
+}
+
+function itemReadScope(actor, requestedUser) {
+  if (isCatalogAdmin(actor)) return {};
+  if (actor && typeof requestedUser === "string" && requestedUser === String(actor._id)) {
+    return { user: actor._id };
+  }
+  return { "item_status.0.status": "Public" };
+}
+
+function canModerateItem(actor, status) {
+  return isCatalogAdmin(actor) && ["Public", "Rejected", "Pending", "Draft", "Private"].includes(status);
+}
+
+module.exports = { ITEM_STATUSES, buildPublicItemSearch, isCatalogAdmin, itemReadScope, canModerateItem };
