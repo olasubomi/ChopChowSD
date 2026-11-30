@@ -5,7 +5,16 @@ const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
 module.exports = {
     addToOrderList: async (req, res) => {
         try {
-            const user = await OrderService.CreateOrder(req.body);
+            const customerId = req.decoded?.id;
+            if (typeof customerId !== "string" || !/^[a-f0-9]{24}$/i.test(customerId)) {
+                return res.status(401).json({ message: "Sign in to place an order" });
+            }
+            const user = await OrderService.CreateOrder({
+                ...req.body,
+                userId: customerId,
+                user: customerId,
+                customer_id: customerId,
+            });
 
             return res
                 .status(Response.HTTP_ACCEPTED)
