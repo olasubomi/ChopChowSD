@@ -1,0 +1,184 @@
+"use strict";
+
+const mongoose = require("mongoose");
+const { User } = require("../db/dbMongo/config/db_buildSchema");
+require("../model/item");
+const { CheckoutGroup } = require("../model/checkoutGroup");
+const { SupplierOrder, StoreCheckoutPolicy } = require("../model/supplierOrder");
+const { StoreInventoryV2: Inventory } = require("../model/storeInventoryV2");
+const { objectId, normalize, available, makeQuote, digest, reject, REGIONS } = require("./checkoutQuote");
+const stripe = require("./stagingStripe");
+
+async function rows(items, session) {
+  const offers = await Inventory.find({ item: { $in: items }, availability: "AVAILABLE", migration_status: "VERIFIED", is_private: false })
+    .session(session || null).populate("item", "item_name item_type item_available item_status")
+    .populate("store", "store_name status currency").lean();
+  const stores = offers.filter(row => row.store).map(row => row.store._id);
+  const policies = await StoreCheckoutPolicy.find({ store: { $in: stores } }).session(session || null).lean();
+  return { offers, policies };
+}
+async function options(items, region) {
+  if (!Array.isArray(items) || !items.length || items.length > 100 || !REGIONS.includes(region)) reject(400, "Choose your basket and region.");
+  const { offers, policies } = await rows(items.map(objectId));
+  const byStore = new Map(policies.map(p => [String(p.store), p]));
+  return offers.filter(row => row.store && available(row, byStore.get(String(row.store._id)), region)).map(row => ({
+    item: String(row.item._id), store: String(row.store._id), store_name: row.store.store_name, item_name: row.item.item_name,
+    unit_price_cents: row.price_cents, currency: row.currency
+  }));
+}
+async function quote(request, session) {
+  const { offers, policies } = await rows(request.items.map(line => line.item), session);
+  return makeQuote(request, offers, policies);
+}
+async function verifiedCustomer(id) {
+  if (!id || !await User.exists({ _id: objectId(id), isVerified: true })) reject(403, "Sign in with a verified customer account.");
+}
+async function save(customer, body, rawKey) {
+  if (typeof rawKey !== "string" || !/^[a-z0-9-]{16,80}$/i.test(rawKey)) reject(400, "A checkout retry key is required.");
+  if (typeof body.quote_hash !== "string" || !/^[0-9a-f]{64}$/.test(body.quote_hash)) reject(400, "Review the latest supplier quote before continuing.");
+  const request = normalize(body);
+  const idempotency_key = digest([customer, rawKey]), request_hash = digest([request, body.quote_hash]);
+  const existing = () => CheckoutGroup.findOne({ customer, idempotency_key }).lean();
+  let group = await existing();
+  if (!group) {
+    const { suppliers, fulfillment, quote_hash, ...amounts } = await quote(request);
+    if (quote_hash !== body.quote_hash) reject(409, "The supplier quote changed. Review the updated price before continuing.");
+    try {
+      group = (await CheckoutGroup.create({ ...amounts, customer, idempotency_key, request_hash, quote_hash, fulfillment,
+        fulfillment_region: request.region, supplier_quotes: suppliers })).toObject();
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      group = await existing();
+      if (!group) throw err;
+    }
+  }
+  if (group.request_hash !== request_hash) reject(409, "This retry belongs to a different checkout.");
+  return group;
+}
+function restoreRequest(group) {
+  const items = group.supplier_quotes.flatMap(g => g.line_items.map(line => ({
+    item: String(line.item), store: String(g.store), quantity: line.quantity
+  })));
+  return normalize({ ...group.fulfillment, items });
+}
+async function owned(customer, id) {
+  const group = await CheckoutGroup.findOne({ _id: objectId(id), customer }).lean();
+  if (!group) reject(404, "Checkout could not be found.");
+  return group;
+}
+async function transaction(work) {
+  const session = await mongoose.startSession();
+  try { await session.withTransaction(() => work(session)); } finally { await session.endSession(); }
+}
+async function reserve(group, session) {
+  const current = await quote(restoreRequest(group), session);
+  if (current.quote_hash !== group.quote_hash) reject(409, "The supplier quote changed. Return to the basket for a new quote.");
+  for (const supplier of group.supplier_quotes) {
+    for (const line of supplier.line_items) {
+      if (!line.tracked) continue;
+      const result = await Inventory.updateOne({ _id: line.inventory, stock_policy: "TRACKED", quantity_in_stock: { $gte: line.quantity } },
+        { $inc: { quantity_in_stock: -line.quantity } }, { session });
+      if (result.modifiedCount !== 1) reject(409, "A supplier has insufficient stock.");
+    }
+  }
+}
+async function pay(customer, id, gateway = stripe) {
+  const group = await owned(customer, id);
+  if (group.status === "PAYMENT_PENDING") {
+    const remote = await gateway.retrieve(group.payment_reference);
+    await settle(group._id, remote);
+    if (remote.status === "open" && remote.payment_status === "unpaid") return hostedUrl(remote);
+    return {};
+  }
+  if (group.status !== "DRAFT") return {};
+  // A URL is only exposed after stock and the session ID are committed together.
+  if (Date.now() - new Date(group.createdAt).getTime() > 12 * 3600000) reject(409, "This draft expired. Return to the basket for a new quote.");
+  const remote = await gateway.createSession(group);
+  stripe.assertSession(group, remote);
+  if (remote.status !== "open" || remote.payment_status !== "unpaid" || remote.expires_at * 1000 <= Date.now()) {
+    reject(409, "The payment session expired. Start a new checkout.");
+  }
+  await transaction(async session => {
+    const fresh = await CheckoutGroup.findById(group._id).session(session).lean();
+    if (fresh.status === "PAYMENT_PENDING" && fresh.payment_reference === remote.id) return;
+    if (fresh.status !== "DRAFT") reject(409, "The payment state changed. Refresh this checkout.");
+    await reserve(fresh, session);
+    await CheckoutGroup.updateOne({ _id: group._id }, { $set: { status: "PAYMENT_PENDING",
+      payment_provider: "stripe", payment_reference: remote.id, expires_at: new Date(remote.expires_at * 1000) } }, { session });
+  });
+  return hostedUrl(remote);
+}
+function hostedUrl(remote) {
+  if (typeof remote.url !== "string" || !remote.url.startsWith("https://checkout.stripe.com/")) reject(502, "The hosted payment link is unavailable.");
+  return { url: remote.url };
+}
+async function settle(id, remote) {
+  await transaction(async session => {
+    const group = await CheckoutGroup.findById(id).session(session).lean();
+    if (!group || !group.payment_reference) return;
+    stripe.assertSession(group, remote);
+    const intent = remote.payment_intent;
+    if (group.status === "PAYMENT_VERIFIED" && intent?.id === group.payment_intent && intent?.latest_charge?.refunded === true) {
+      await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "REFUNDED" } }, { session });
+      return;
+    }
+    if (group.status !== "PAYMENT_PENDING") return;
+    if (remote.status === "complete" && remote.payment_status === "paid") {
+      if (intent?.status !== "succeeded" || intent.amount_received !== group.total_cents || intent.currency !== remote.currency) {
+        reject(502, "Payment confirmation is still pending.");
+      }
+      const children = group.supplier_quotes.map(snapshot => ({ checkout: id, customer: group.customer, store: snapshot.store, quote: snapshot }));
+      const orders = await SupplierOrder.insertMany(children, { session, ordered: true });
+      await CheckoutGroup.updateOne({ _id: id }, { $set: { status: intent.latest_charge?.refunded ? "REFUNDED" : "PAYMENT_VERIFIED",
+        payment_intent: intent.id, orders: orders.map(order => order._id) } }, { session });
+    } else if (remote.status === "expired" && remote.payment_status === "unpaid") {
+      for (const groupQuote of group.supplier_quotes) {
+        for (const line of groupQuote.line_items.filter(entry => entry.tracked)) {
+          const result = await Inventory.updateOne({ _id: line.inventory }, { $inc: { quantity_in_stock: line.quantity } }, { session });
+          if (!result.matchedCount) reject(503, "Stock reconciliation requires review.");
+        }
+      }
+      await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "PAYMENT_FAILED" } }, { session });
+    }
+  });
+}
+async function receipt(group) {
+  const orders = group.orders?.length ? await SupplierOrder.find({ checkout: group._id, customer: group.customer }).select("store status").lean() : [];
+  return { id: String(group._id), status: group.status, payment_state: group.payment_state, currency: group.currency, fulfillment: group.fulfillment,
+    item_subtotal_cents: group.item_subtotal_cents, tax_cents: group.tax_cents, delivery_cents: group.delivery_cents,
+    discount_cents: group.discount_cents, total_cents: group.total_cents, suppliers: group.supplier_quotes,
+    orders: orders.map(o => ({ id: String(o._id), store: String(o.store), status: o.status })), payment_configured: stripe.configured() };
+}
+async function refresh(group, gateway = stripe) {
+  if (group.status === "PAYMENT_PENDING") {
+    const remote = await gateway.retrieve(group.payment_reference);
+    await settle(group._id, remote);
+    const latest = await CheckoutGroup.findById(group._id).lean();
+    if (latest.status === "PAYMENT_PENDING") {
+      if (remote.payment_intent?.status === "requires_action") latest.payment_state = "REQUIRES_ACTION";
+      if (remote.payment_intent?.last_payment_error && remote.payment_intent?.status === "requires_payment_method") latest.payment_state = "RETRY_PAYMENT";
+    }
+    return latest;
+  }
+  return group;
+}
+async function processEvent(event) {
+  if (event.livemode !== false) return;
+  const object = event.data?.object;
+  let group;
+  if (["checkout.session.completed","checkout.session.expired","checkout.session.async_payment_succeeded","checkout.session.async_payment_failed"].includes(event.type)) {
+    group = await CheckoutGroup.findOne({ payment_reference: object.id }).lean();
+  } else if (event.type === "charge.refunded" && typeof object?.payment_intent === "string") {
+    group = await CheckoutGroup.findOne({ payment_intent: object.payment_intent }).lean();
+  }
+  if (group) await settle(group._id, await stripe.retrieve(group.payment_reference));
+}
+async function reconcile() {
+  if (!stripe.configured()) return;
+  const pending = await CheckoutGroup.find({ status: "PAYMENT_PENDING", expires_at: { $lte: new Date() } })
+    .sort({ expires_at: 1 }).limit(25).lean();
+  for (const group of pending) {
+    try { await refresh(group); } catch { console.warn("Staging checkout reconciliation deferred", String(group._id)); }
+  }
+}
+module.exports = { normalize, options, quote, verifiedCustomer, save, owned, pay, settle, receipt, refresh, processEvent, reconcile };

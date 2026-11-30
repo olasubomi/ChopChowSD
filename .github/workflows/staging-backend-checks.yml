@@ -25,3 +25,20 @@ jobs:
         run: npm ci --force --ignore-scripts
       - name: Test Gmail API transport with mocked network
         run: node --test tests/gmailApiTransport.test.js
+      - name: Start isolated checkout replica set
+        run: |
+          docker run -d --name checkout-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 60); do
+            if docker exec checkout-mongo mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec checkout-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for i in $(seq 1 60); do
+            if docker exec checkout-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Verify checkout quoting and payment transactions
+        env:
+          CHECKOUT_TEST_MONGO_URI: mongodb://127.0.0.1:27017/checkout_ci?replicaSet=rs0
+        run: node --test test/checkoutGrouping.test.js test/checkoutQuote.test.js test/checkoutTransactions.test.js
