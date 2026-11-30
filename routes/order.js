@@ -4,7 +4,12 @@ const verifyAuthentication = require("../utils/authentication/2.verifyTokenAuthe
 const router = require("express").Router();
 
 router.post(
-    "/createOrder", OrderController.addToOrderList
+    "/createOrder", (req, res, next) => {
+        if (!req.headers.authorization && !req.headers["x-access-token"]) {
+            return res.status(401).json({ message: "Sign in to place an order" });
+        }
+        return verifyAuthentication(req, res, next);
+    }, OrderController.addToOrderList
 );
 
 
