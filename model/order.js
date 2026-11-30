@@ -83,28 +83,16 @@ exports.Order = mongoose.model(
 );
 
 function validateOrder(order) {
-    const schema = Joi.object({
-        total_order_price: Joi.string().optional(),
-
-        user: Joi.object().optional(),
-
-        order_items: Joi.array().items(Joi.object()).optional(),
-
-        pickup_details,
-        intermediaries_details,
-        delivery_details,
-        payment_details,
-        drivers_id: Joi.object().optional(),
-        order_group: Joi.array(),
-        Notification_status: Joi.array().items(Joi.object()).optional(),
-        status: Joi.string().optional(),
-        customer_confirmation_picture: Joi.string().optional(),
-        driver_confirmation_picture: Joi.string().optional(),
-        supplier_confirmation_picture: Joi.string().optional(),
-        frequency_to_deliver: Joi.string().optional(),
-    });
-
-    return schema.validate(cart);
+    return Joi.object({
+        user: Joi.string().hex().length(24),
+        userId: Joi.string().hex().length(24),
+        order_items: Joi.array().items(Joi.string().hex().length(24)),
+        total: Joi.number().min(0).required(),
+        subtotal: Joi.number().min(0).required(),
+        status: Joi.string().valid("DELIVERED", "PENDING", "PROCESSED", "PICKEDUP"),
+        checkout_group: Joi.string().hex().length(24),
+        store: Joi.string().hex().length(24),
+        currency: Joi.string().length(3)
+    }).unknown(true).validate(order);
 }
-
 exports.validateOrder = validateOrder;

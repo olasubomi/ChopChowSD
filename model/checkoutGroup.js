@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const Schema = mongoose.Schema;
+const { supplierQuoteSchema } = require("./supplierOrder");
 
 // Purchase grouping is NOT a delivery/driver batch.
 // Currency amounts are stored in integer minor units, never floating-point dollars.
@@ -13,8 +14,16 @@ const checkoutGroupSchema = new Schema({
   },
   status: {
     type: String, required: true, default: "DRAFT",
-    enum: ["DRAFT", "PAYMENT_PENDING", "PAYMENT_VERIFIED", "CANCELLED"]
+    enum: ["DRAFT", "PAYMENT_PENDING", "PAYMENT_VERIFIED", "PAYMENT_FAILED", "REFUNDED", "CANCELLED"]
   },
+  request_hash: { type: String, immutable: true },
+  quote_hash: { type: String, immutable: true },
+  fulfillment: { type: new Schema({
+    method: String, region: String, postal_code: String, address: String
+  }, { _id: false }), immutable: true },
+  supplier_quotes: { type: [supplierQuoteSchema], default: undefined, immutable: true },
+  payment_intent: { type: String, index: true, sparse: true },
+  expires_at: { type: Date, index: true },
   payment_provider: { type: String },
   payment_reference: { type: String },
   item_subtotal_cents: { type: Number, required: true, min: 0 },
@@ -22,7 +31,7 @@ const checkoutGroupSchema = new Schema({
   tax_cents: { type: Number, default: 0, min: 0 },
   discount_cents: { type: Number, default: 0, min: 0 },
   total_cents: { type: Number, required: true, min: 0 },
-  orders: [{ type: Schema.Types.ObjectId, ref: "Order" }]
+  orders: [{ type: Schema.Types.ObjectId, ref: "SupplierOrder" }]
 }, { timestamps: true });
 
 checkoutGroupSchema.pre("validate", function (next) {

@@ -76,6 +76,7 @@ const { getDescription } = require("./repository/description");
 
 //----------------------------------------------------------------------------------
 app.set("view engine", "ejs");
+app.post("/api/order/stripe/webhook", express.raw({ type: "application/json", limit: "256kb" }), require("./routes/checkout").webhook);
 app.use(express.json({ limit: "50mb" }));
 app.use(cookie());
 
@@ -162,3 +163,13 @@ const errorHandler = function (err, req, res, next) {
 app.use(errorHandler);
 
 app.listen(port, () => console.log(`Listening on port ${port}`));
+
+// Recover paid or expired reservations even if the browser closes or a callback is missed.
+let checkingPayments = false;
+setInterval(async () => {
+  if (checkingPayments) return;
+  checkingPayments = true;
+  try { await require("./services/checkout").reconcile(); }
+  catch { console.warn("Staging payment reconciliation will retry"); }
+  finally { checkingPayments = false; }
+}, 60000).unref();

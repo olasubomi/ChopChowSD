@@ -1,0 +1,53 @@
+"use strict";
+
+const mongoose = require("mongoose");
+const { Schema } = mongoose;
+const id = { type: Schema.Types.ObjectId, required: true };
+const cents = { type: Number, required: true, min: 0, validate: Number.isSafeInteger };
+const regions = ["SAN_DIEGO_CA", "CHARLOTTE_NC", "DURHAM_NC"];
+
+const lineSchema = new Schema({
+  inventory: { ...id, ref: "StoreInventoryV2" }, item: { ...id, ref: "Item" },
+  item_name: { type: String, required: true }, item_type: { type: String, enum: ["Meal", "Product", "Utensil"], required: true },
+  quantity: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+  unit_price_cents: cents, subtotal_cents: cents, discount_cents: cents, tax_cents: cents,
+  tracked: { type: Boolean, required: true }
+}, { _id: false });
+
+const supplierQuoteSchema = new Schema({
+  store: { ...id, ref: "Supplier" }, store_name: { type: String, required: true },
+  owner_type: { type: String, enum: ["CHOP_CHOW", "THIRD_PARTY"], required: true },
+  fulfillment_region: { type: String, enum: regions, required: true },
+  currency: { type: String, enum: ["USD"], required: true },
+  line_items: { type: [lineSchema], required: true },
+  subtotal_cents: cents, discount_cents: cents, tax_cents: cents, delivery_cents: cents, total_cents: cents
+}, { _id: false });
+
+const supplierOrderSchema = new Schema({
+  checkout: { ...id, ref: "CheckoutGroup", immutable: true },
+  customer: { ...id, ref: "User", immutable: true },
+  store: { ...id, ref: "Supplier", immutable: true },
+  quote: { type: supplierQuoteSchema, required: true, immutable: true },
+  status: { type: String, required: true, default: "AWAITING_ACCEPTANCE" },
+  delivery_batch: { type: Schema.Types.ObjectId }
+}, { timestamps: true, collection: "supplier_orders" });
+supplierOrderSchema.index({ checkout: 1, store: 1 }, { unique: true });
+supplierOrderSchema.pre("validate", function (next) {
+  if (this.store && this.quote && !this.store.equals(this.quote.store)) {
+    this.invalidate("store", "Supplier must match the quoted store");
+  }
+  next();
+});
+
+const policySchema = new Schema({
+  store: { ...id, ref: "Supplier", unique: true }, region: { type: String, enum: regions, required: true },
+  owner_type: { type: String, required: true, enum: ["CHOP_CHOW", "THIRD_PARTY"] },
+  pickup_enabled: Boolean, delivery_postcodes: [String],
+  delivery_cents: cents, delivery_tax_bps: { type: Number, min: 0, max: 10000, validate: Number.isSafeInteger }
+}, { collection: "store_checkout_policies" });
+
+module.exports = {
+  supplierQuoteSchema, regions,
+  SupplierOrder: mongoose.model("SupplierOrder", supplierOrderSchema),
+  StoreCheckoutPolicy: mongoose.model("StoreCheckoutPolicy", policySchema)
+};
