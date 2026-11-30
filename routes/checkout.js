@@ -33,7 +33,7 @@ function customer(work) {
 }
 router.get("/checkout/sample", endpoint(() => {
   if (process.env.STAGING_MODE !== "true") throw new CheckoutError(404, "Sample unavailable.");
-  return sample;
+  return { ...sample, payment_configured: stripe.configured() };
 }));
 router.post("/checkout/options", endpoint(req => service.options(req.body.items, req.body.region)));
 router.post("/checkout/quote", endpoint(req => service.quote(service.normalize(req.body))));

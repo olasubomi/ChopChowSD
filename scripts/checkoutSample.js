@@ -13,8 +13,11 @@ function records(toId) {
   const put = (collection, doc) => rows.push({ collection, doc: { ...doc, checkout_sample: true } });
   for (const p of products) {
     const item = toId(p.item), store = toId(p.store), inventory = toId(p.inventory);
-    put("items", { _id: item, item_name: p.name, item_type: "Product", item_available: true, item_status: [{ status: "Public" }] });
+    put("items", { _id: item, item_name: p.name, item_type: "Product", item_available: true, item_status: [{ status: "Public" }], inventories: [inventory], store_available: [store], item_price: p.price / 100 });
     put("suppliers", { _id: store, store_name: p.store_name, status: "PUBLIC", currency: { name: "USD", symbol: "$" } });
+    // Existing marketplace discovery reads legacy inventories. Checkout prices only the verified offer.
+    put("inventories", { _id: inventory, item, storeId: [store], item_type: "Product", in_stock: true,
+      quantityInStock: "100", meal_price: [{ store_id: store, currency: "USD", price: p.price / 100 }] });
     put("store_checkout_policies", { _id: store, store, region, owner_type: "THIRD_PARTY", pickup_enabled: true,
       delivery_postcodes: [sample.postal_code], delivery_cents: p.fee, delivery_tax_bps: 0 });
     put("store_inventories_v2", { _id: inventory, item, store, currency: "USD", price_cents: p.price,

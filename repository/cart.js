@@ -5,7 +5,7 @@ const { Order_items } = require("../model/orderItems");
 
 const addToCartList = async (payload) => {
     try {
-        const storeId = new mongoose.Types.ObjectId(92929898);
+        const storeId = payload.storeId ? [new mongoose.Types.ObjectId(payload.storeId)] : [];
         const itemId = new mongoose.Types.ObjectId(payload.item);
         let cart;
 
@@ -46,7 +46,7 @@ const addToCartList = async (payload) => {
         console.log("cartlist line 30 --cart repo", cartlist);
         return await cartlist.save();
     } catch (error) {
-        console.log({ error });
+        throw error;
     }
 };
 
@@ -104,7 +104,7 @@ const findOrderList = async (filter) => {
 
 const updateItem = async (filter, data) => {
     try {
-        return await Order_items.findByIdAndUpdate(filter, data, { new: true });
+        return await Order_items.findOneAndUpdate(filter, data, { new: true });
     } catch (error) {
         console.log(error);
         throw error;
@@ -125,9 +125,7 @@ const deleteCartItem = async (id) => {
 const deleteCart = async (id) => {
     try {
         let cartItems = await Cart.find({ user: id });
-        cartItems.forEach((element) => {
-            Order_items.deleteOne({ _id: element.cart_items });
-        });
+        await Order_items.deleteMany({ _id: { $in: cartItems.map(element => element.cart_items) } });
         return await Cart.deleteMany({ user: id });
     } catch (error) {
         console.log(error);

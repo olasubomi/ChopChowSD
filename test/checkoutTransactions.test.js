@@ -23,7 +23,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   process.env.SECRET = "isolated-checkout-integration-test";
   const token = require("jsonwebtoken").sign({ id: customer }, process.env.SECRET);
   const express = require("express");
-  const app = express().use(express.json()).use("/api/order", require("../routes/checkout").router);
+  const app = express().use(express.json()).use("/api/order", require("../routes/checkout").router).use("/api/cart", require("../routes/cart"));
   const server = await new Promise(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   const post = async (path, data, key, authenticated = true) => {
@@ -33,7 +33,18 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     });
     return { status: response.status, data: await response.json() };
   };
-  const body = { ...sample, method: "PICKUP" };
+  async function cartPost(path, data) {
+    const res = await fetch("http://127.0.0.1:" + server.address().port + "/api/cart/" + path, {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify(data)
+    });
+    assert.ok(res.ok, "Cart endpoint returned " + res.status);
+    return res.json();
+  }
+  for (const line of sample.items) await cartPost("addtocart", { item: line.item, storeId: line.store, quantity: 1, item_type: "Product" });
+  const cart = await cartPost("cart", {});
+  assert.equal(cart.data.data.length, 2);
+  assert.deepEqual(cart.data.data.map(line => String(line.store[0]._id)).sort(), sample.items.map(line => line.store).sort());
+  const body = { ...sample, method: "PICKUP", items: cart.data.data.map(line => ({ item: line.item, store: line.store[0]._id, quantity: line.quantity_of_item })) };
   const reviewed = await post("checkout/quote", body);
   assert.equal(reviewed.status, 200);
   assert.equal(reviewed.data.total_cents, 1050);

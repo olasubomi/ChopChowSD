@@ -112,6 +112,14 @@ function hostedUrl(remote) {
   if (typeof remote.url !== "string" || !remote.url.startsWith("https://checkout.stripe.com/")) reject(502, "The hosted payment link is unavailable.");
   return { url: remote.url };
 }
+async function releaseStock(group, session) {
+  for (const supplier of group.supplier_quotes) {
+    for (const line of supplier.line_items.filter(entry => entry.tracked)) {
+      const result = await Inventory.updateOne({ _id: line.inventory }, { $inc: { quantity_in_stock: line.quantity } }, { session });
+      if (!result.matchedCount) reject(503, "Stock reconciliation requires review.");
+    }
+  }
+}
 async function settle(id, remote) {
   await transaction(async session => {
     const group = await CheckoutGroup.findById(id).session(session).lean();
@@ -119,6 +127,7 @@ async function settle(id, remote) {
     stripe.assertSession(group, remote);
     const intent = remote.payment_intent;
     if (group.status === "PAYMENT_VERIFIED" && intent?.id === group.payment_intent && intent?.latest_charge?.refunded === true) {
+      await SupplierOrder.updateMany({ checkout: id, status: "AWAITING_ACCEPTANCE" }, { $set: { status: "REFUNDED" } }, { session });
       await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "REFUNDED" } }, { session });
       return;
     }
@@ -127,17 +136,17 @@ async function settle(id, remote) {
       if (intent?.status !== "succeeded" || intent.amount_received !== group.total_cents || intent.currency !== remote.currency) {
         reject(502, "Payment confirmation is still pending.");
       }
+      if (intent.latest_charge?.refunded) {
+        await releaseStock(group, session);
+        await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "REFUNDED", payment_intent: intent.id } }, { session });
+        return;
+      }
       const children = group.supplier_quotes.map(snapshot => ({ checkout: id, customer: group.customer, store: snapshot.store, quote: snapshot }));
       const orders = await SupplierOrder.insertMany(children, { session, ordered: true });
-      await CheckoutGroup.updateOne({ _id: id }, { $set: { status: intent.latest_charge?.refunded ? "REFUNDED" : "PAYMENT_VERIFIED",
+      await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "PAYMENT_VERIFIED",
         payment_intent: intent.id, orders: orders.map(order => order._id) } }, { session });
     } else if (remote.status === "expired" && remote.payment_status === "unpaid") {
-      for (const groupQuote of group.supplier_quotes) {
-        for (const line of groupQuote.line_items.filter(entry => entry.tracked)) {
-          const result = await Inventory.updateOne({ _id: line.inventory }, { $inc: { quantity_in_stock: line.quantity } }, { session });
-          if (!result.matchedCount) reject(503, "Stock reconciliation requires review.");
-        }
-      }
+      await releaseStock(group, session);
       await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "PAYMENT_FAILED" } }, { session });
     }
   });
@@ -150,9 +159,14 @@ async function receipt(group) {
     orders: orders.map(o => ({ id: String(o._id), store: String(o.store), status: o.status })), payment_configured: stripe.configured() };
 }
 async function refresh(group, gateway = stripe) {
+  if (group.status === "DRAFT" && Date.now() - new Date(group.createdAt).getTime() > 12 * 3600000) {
+    await CheckoutGroup.updateOne({ _id: group._id, status: "DRAFT" }, { $set: { status: "CANCELLED" } });
+    return CheckoutGroup.findById(group._id).lean();
+  }
   if (group.status === "PAYMENT_PENDING") {
     const remote = await gateway.retrieve(group.payment_reference);
-    await settle(group._id, remote);
+    stripe.assertSession(group, remote);
+    if (remote.status !== "open") await settle(group._id, remote);
     const latest = await CheckoutGroup.findById(group._id).lean();
     if (latest.status === "PAYMENT_PENDING") {
       if (remote.payment_intent?.status === "requires_action") latest.payment_state = "REQUIRES_ACTION";
