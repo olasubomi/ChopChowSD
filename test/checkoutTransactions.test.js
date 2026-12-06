@@ -82,6 +82,53 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   await service.settle(expiredId, expired); await service.settle(expiredId, expired);
   assert.equal((await service.owned(customer, expiredId)).status, "PAYMENT_FAILED");
   assert.deepEqual(await stock(), [99,99]); assert.equal(await SupplierOrder.countDocuments(), 2);
+  await t.test("two store managers fulfill their own paid orders independently", async () => {
+    const pantry = new mongoose.Types.ObjectId();
+    const produce = new mongoose.Types.ObjectId();
+    await db.collection("users").insertMany([{ _id: pantry, isVerified: true }, { _id: produce, isVerified: true }]);
+    await StoreCheckoutPolicy.updateOne({ store: sample.items[0].store }, { $addToSet: { order_managers: pantry } });
+    await StoreCheckoutPolicy.updateOne({ store: sample.items[1].store }, { $addToSet: { order_managers: produce } });
+    const sign = actor => require("jsonwebtoken").sign({ id: String(actor) }, process.env.SECRET);
+    async function request(actor, route, status) {
+      const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/order/" + route, {
+        method: status ? "PATCH" : "GET",
+        headers: { "Content-Type": "application/json", ...(actor ? { Authorization: "Bearer " + sign(actor) } : {}) },
+        body: status ? JSON.stringify({ status }) : undefined
+      });
+      return { code: response.status, body: await response.json() };
+    }
+    const list = "supplier-orders";
+    assert.equal((await request(null, list)).code, 401);
+    assert.deepEqual((await request(customer, list)).body, { assigned: false, orders: [], next: null });
+    const pantryList = await request(pantry, list);
+    const produceList = await request(produce, list);
+    assert.equal(pantryList.code, 200);
+    assert.equal(produceList.code, 200);
+    assert.deepEqual(pantryList.body.orders.map(o => [o.store_name, o.method, o.total_cents]), [["Test Pantry", "PICKUP", 630]]);
+    assert.deepEqual(produceList.body.orders.map(o => [o.store_name, o.total_cents]), [["Test Produce", 420]]);
+    const rice = pantryList.body.orders[0].id;
+    const plantains = produceList.body.orders[0].id;
+    assert.deepEqual(pantryList.body.orders[0].items, [{ name: "Test rice", quantity: 1 }]);
+    assert.equal((await request(pantry, list + "/" + plantains, "ACCEPTED")).code, 404);
+    assert.equal((await request(pantry, list + "/" + rice, "READY")).code, 409);
+    for (const target of ["ACCEPTED", "READY"]) {
+      const repeated = await Promise.all([request(pantry, list + "/" + rice, target), request(pantry, list + "/" + rice, target)]);
+      assert.ok(repeated.every(r => r.code === 200 && r.body.status === target));
+    }
+    assert.equal((await request(pantry, list + "/" + rice, "ACCEPTED")).body.status, "READY");
+    const audit = (await SupplierOrder.findById(rice).lean()).status_history;
+    assert.deepEqual(audit.map(e => [e.status, String(e.changed_by)]), [["ACCEPTED", String(pantry)], ["READY", String(pantry)]]);
+    const customerReceipt = await request(customer, "checkout/" + id);
+    assert.equal(customerReceipt.code, 200);
+    assert.deepEqual(Object.fromEntries(customerReceipt.body.orders.map(o => [o.id, o.status])), {
+      [rice]: "READY", [plantains]: "AWAITING_ACCEPTANCE"
+    });
+    assert.equal((await request(produce, list)).body.orders[0].status, "AWAITING_ACCEPTANCE");
+    await service.settle(id, { ...paid, payment_intent: { ...paid.payment_intent, latest_charge: { refunded: true } } });
+    assert.equal((await SupplierOrder.findById(rice)).status, "REFUNDED");
+    assert.deepEqual((await request(pantry, list)).body.orders, []);
+    assert.equal((await request(pantry, list + "/" + rice, "READY")).code, 409);
+  });
   const historical = await db.collection("orders").insertOne({ total: 12, subtotal: 12, status: "PENDING" });
   assert.equal((await require("../model/order").Order.findById(historical.insertedId)).total, 12);
 });
