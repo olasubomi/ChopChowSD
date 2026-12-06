@@ -29,9 +29,15 @@ const supplierOrderSchema = new Schema({
   store: { ...id, ref: "Supplier", immutable: true },
   quote: { type: supplierQuoteSchema, required: true, immutable: true },
   status: { type: String, required: true, default: "AWAITING_ACCEPTANCE" },
+  status_history: { type: [new Schema({
+    status: { type: String, required: true },
+    changed_by: { ...id, ref: "User" },
+    changed_at: { type: Date, required: true }
+  }, { _id: false })], default: undefined },
   delivery_batch: { type: Schema.Types.ObjectId }
 }, { timestamps: true, collection: "supplier_orders" });
 supplierOrderSchema.index({ checkout: 1, store: 1 }, { unique: true });
+supplierOrderSchema.index({ store: 1, _id: -1 });
 supplierOrderSchema.pre("validate", function (next) {
   if (this.store && this.quote && !this.store.equals(this.quote.store)) {
     this.invalidate("store", "Supplier must match the quoted store");
@@ -42,6 +48,8 @@ supplierOrderSchema.pre("validate", function (next) {
 const policySchema = new Schema({
   store: { ...id, ref: "Supplier", unique: true }, region: { type: String, enum: regions, required: true },
   owner_type: { type: String, required: true, enum: ["CHOP_CHOW", "THIRD_PARTY"] },
+  // Fulfillment access is assigned on the server-controlled checkout policy.
+  order_managers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: undefined, select: false },
   pickup_enabled: Boolean, delivery_postcodes: [String],
   delivery_cents: cents, delivery_tax_bps: { type: Number, min: 0, max: 10000, validate: Number.isSafeInteger }
 }, { collection: "store_checkout_policies" });

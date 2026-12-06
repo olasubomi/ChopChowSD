@@ -31,7 +31,7 @@ async function quote(request, session) {
   return makeQuote(request, offers, policies);
 }
 async function verifiedCustomer(id) {
-  if (!id || !await User.exists({ _id: objectId(id), isVerified: true })) reject(403, "Sign in with a verified customer account.");
+  if (!id || !await User.exists({ _id: objectId(id), isVerified: true })) reject(403, "Sign in with a verified Chop Chow account.");
 }
 async function save(customer, body, rawKey) {
   if (typeof rawKey !== "string" || !/^[a-z0-9-]{16,80}$/i.test(rawKey)) reject(400, "A checkout retry key is required.");
@@ -127,7 +127,9 @@ async function settle(id, remote) {
     stripe.assertSession(group, remote);
     const intent = remote.payment_intent;
     if (group.status === "PAYMENT_VERIFIED" && intent?.id === group.payment_intent && intent?.latest_charge?.refunded === true) {
-      await SupplierOrder.updateMany({ checkout: id, status: "AWAITING_ACCEPTANCE" }, { $set: { status: "REFUNDED" } }, { session });
+      await SupplierOrder.updateMany({
+        checkout: id, status: { $in: ["AWAITING_ACCEPTANCE", "ACCEPTED", "READY"] }
+      }, { $set: { status: "REFUNDED" } }, { session });
       await CheckoutGroup.updateOne({ _id: id }, { $set: { status: "REFUNDED" } }, { session });
       return;
     }
