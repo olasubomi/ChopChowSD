@@ -23,7 +23,8 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   process.env.SECRET = "isolated-checkout-integration-test";
   const token = require("jsonwebtoken").sign({ id: customer }, process.env.SECRET);
   const express = require("express");
-  const app = express().use(express.json()).use("/api/order", require("../routes/checkout").router).use("/api/cart", require("../routes/cart"));
+  const app = express().use(express.json()).use("/api/order", require("../routes/checkout").router)
+    .use("/api/cart", require("../routes/cart")).use("/api/stores", require("../routes/store"));
   const server = await new Promise(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   const post = async (path, data, key, authenticated = true) => {
@@ -128,6 +129,100 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.equal((await SupplierOrder.findById(rice)).status, "REFUNDED");
     assert.deepEqual((await request(pantry, list)).body.orders, []);
     assert.equal((await request(pantry, list + "/" + rice, "READY")).code, 409);
+  });
+  await t.test("managers publish independent store offers and stale edits cannot overwrite reserved stock", async () => {
+    const firstManager = new mongoose.Types.ObjectId();
+    const secondManager = new mongoose.Types.ObjectId();
+    const unverified = new mongoose.Types.ObjectId();
+    const product = new mongoose.Types.ObjectId();
+    const privateProduct = new mongoose.Types.ObjectId();
+    const [firstStore, secondStore] = sample.items.map(line => line.store);
+    await db.collection("users").insertMany([
+      { _id: firstManager, isVerified: true },
+      { _id: secondManager, isVerified: true },
+      { _id: unverified, isVerified: false }
+    ]);
+    await StoreCheckoutPolicy.updateOne({ store: firstStore }, { $addToSet: { order_managers: { $each: [firstManager, unverified] } } });
+    await StoreCheckoutPolicy.updateOne({ store: secondStore }, { $addToSet: { order_managers: secondManager } });
+    await db.collection("items").insertMany([
+      { _id: product, item_name: "Shared test item", item_type: "Product", item_available: false, item_status: [{ status: "Public" }] },
+      { _id: privateProduct, item_name: "Private item", item_type: "Product", item_status: [{ status: "Private" }] }
+    ]);
+    const offerData = {
+      item: String(product), price_cents: 500, tax_bps: 500, currency: "USD",
+      stock_policy: "TRACKED", quantity_in_stock: 3, availability: "AVAILABLE"
+    };
+    const path = store => store + "/inventory-v2";
+    const request = async (actor, route, method = "GET", data) => {
+      const auth = actor ? { Authorization: "Bearer " + require("jsonwebtoken").sign({ id: String(actor) }, process.env.SECRET) } : {};
+      const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/stores/" + route, {
+        method, headers: { ...auth, "Content-Type": "application/json" },
+        body: data === undefined ? undefined : JSON.stringify(data)
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    assert.equal((await request(null, "inventory-v2/managed-stores")).status, 401);
+    assert.equal((await request(unverified, path(firstStore))).status, 403);
+    assert.deepEqual((await request(customer, "inventory-v2/managed-stores")).body.stores, []);
+    assert.deepEqual((await request(firstManager, "inventory-v2/managed-stores")).body.stores,
+      [{ id: firstStore, name: "Test Pantry" }]);
+    assert.equal((await request(firstManager, path(secondStore), "POST", offerData)).status, 403);
+    assert.equal((await request(firstManager, path(firstStore), "POST", { ...offerData, store: secondStore })).status, 400);
+    assert.equal((await request(firstManager, path(firstStore), "POST", { ...offerData, tax_bps: 10001 })).status, 400);
+    assert.equal((await request(firstManager, path(firstStore), "POST", { ...offerData, item: String(privateProduct) })).status, 409);
+
+    const one = await request(firstManager, path(firstStore), "POST", offerData);
+    const two = await request(secondManager, path(secondStore), "POST", { ...offerData, price_cents: 700 });
+    assert.equal(one.status, 201);
+    assert.equal(two.status, 201);
+    const a = one.body.offer;
+    const b = two.body.offer;
+    assert.equal(a.item_name, "Shared test item");
+    assert.equal(a.item, b.item);
+    assert.notEqual(a.store, b.store);
+    assert.equal((await request(firstManager, path(firstStore), "POST", offerData)).status, 409);
+    const offerPath = path(firstStore) + "/" + a.id;
+    assert.equal((await request(secondManager, offerPath, "DELETE", { revision: a.revision })).status, 403);
+    assert.equal((await request(firstManager, path(firstStore) + "/" + b.id, "PATCH", { revision: b.revision, price_cents: 600 })).status, 404);
+    assert.equal((await request(firstManager, offerPath, "PATCH", { revision: a.revision, stock_policy: "MADE_TO_ORDER", quantity_in_stock: null })).status, 409);
+
+    await StoreInventoryV2.updateOne({ _id: a.id }, { $set: { unit_discount_cents: 100 }, $unset: { revision: 1 } });
+    const discounted = await request(firstManager, offerPath, "PATCH", { revision: a.revision, price_cents: 99 });
+    assert.equal(discounted.status, 409);
+    assert.match(discounted.body.message, /discount/i);
+    const competing = await Promise.all([600, 650].map(price_cents =>
+      request(firstManager, offerPath, "PATCH", { revision: a.revision, price_cents })));
+    assert.deepEqual(competing.map(result => result.status).sort(), [200, 409]);
+    const latest = competing.find(result => result.status === 200).body.offer;
+    const basket = { region: sample.region, method: "PICKUP", items: [
+      { item: a.item, store: a.store, quantity: 1 }, { item: b.item, store: b.store, quantity: 1 }
+    ] };
+    const quote = await post("checkout/quote", basket);
+    assert.equal(quote.status, 200);
+    assert.deepEqual(quote.data.suppliers.map(supplier => supplier.line_items[0].unit_price_cents), [latest.price_cents, 700]);
+    const order = await post("createOrder", { ...basket, quote_hash: quote.data.quote_hash }, "inventory-checkout-reservation");
+    assert.equal(order.status, 200);
+    const payment = { ...session, id: "cs_test_inventory", amount_total: quote.data.total_cents, client_reference_id: order.data.id };
+    await service.pay(customer, order.data.id, { createSession: async () => payment });
+    assert.equal((await request(firstManager, offerPath, "PATCH", { revision: latest.revision, quantity_in_stock: 4 })).status, 409);
+    const offers = (await request(firstManager, path(firstStore))).body.offers;
+    const reserved = offers.find(offer => offer.id === a.id);
+    assert.equal(reserved.quantity_in_stock, 2);
+    const unlisted = await request(firstManager, offerPath, "DELETE", { revision: reserved.revision });
+    assert.equal(unlisted.status, 200);
+    assert.equal(unlisted.body.offer.availability, "UNAVAILABLE");
+    assert.equal(unlisted.body.offer.quantity_in_stock, 2);
+    await service.settle(order.data.id, { ...payment, status: "expired" });
+    const restored = (await request(firstManager, path(firstStore))).body.offers.find(offer => offer.id === a.id);
+    assert.equal(restored.quantity_in_stock, 3);
+    assert.equal(restored.availability, "UNAVAILABLE");
+    assert.equal((await post("checkout/quote", basket)).status, 409);
+    const secondQuote = await post("checkout/quote", { ...basket, items: [basket.items[1]] });
+    assert.equal(secondQuote.status, 200);
+    assert.equal(secondQuote.data.suppliers[0].store, secondStore);
+    assert.equal(secondQuote.data.suppliers[0].line_items[0].unit_price_cents, 700);
+    assert.equal(await db.collection("inventories").countDocuments({ item: product }), 0);
+    assert.equal((await db.collection("items").findOne({ _id: product })).item_available, false);
   });
   const historical = await db.collection("orders").insertOne({ total: 12, subtotal: 12, status: "PENDING" });
   assert.equal((await require("../model/order").Order.findById(historical.insertedId)).total, 12);

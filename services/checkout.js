@@ -11,7 +11,7 @@ const stripe = require("./stagingStripe");
 
 async function rows(items, session) {
   const offers = await Inventory.find({ item: { $in: items }, availability: "AVAILABLE", migration_status: "VERIFIED", is_private: false })
-    .session(session || null).populate("item", "item_name item_type item_available item_status")
+    .session(session || null).populate("item", "item_name item_type item_status")
     .populate("store", "store_name status currency").lean();
   const stores = offers.filter(row => row.store).map(row => row.store._id);
   const policies = await StoreCheckoutPolicy.find({ store: { $in: stores } }).session(session || null).lean();
@@ -75,9 +75,12 @@ async function reserve(group, session) {
   if (current.quote_hash !== group.quote_hash) reject(409, "The supplier quote changed. Return to the basket for a new quote.");
   for (const supplier of group.supplier_quotes) {
     for (const line of supplier.line_items) {
-      if (!line.tracked) continue;
-      const result = await Inventory.updateOne({ _id: line.inventory, stock_policy: "TRACKED", quantity_in_stock: { $gte: line.quantity } },
-        { $inc: { quantity_in_stock: -line.quantity } }, { session });
+      // A management edit must conflict with a payment that uses the previous
+      // offer, even when there is no counted stock to decrement.
+      const stock = line.tracked ? { stock_policy: "TRACKED", quantity_in_stock: { $gte: line.quantity } } :
+        { stock_policy: "MADE_TO_ORDER" };
+      const change = line.tracked ? { revision: 1, quantity_in_stock: -line.quantity } : { revision: 1 };
+      const result = await Inventory.updateOne({ _id: line.inventory, ...stock }, { $inc: change }, { session });
       if (result.modifiedCount !== 1) reject(409, "A supplier has insufficient stock.");
     }
   }
@@ -115,7 +118,8 @@ function hostedUrl(remote) {
 async function releaseStock(group, session) {
   for (const supplier of group.supplier_quotes) {
     for (const line of supplier.line_items.filter(entry => entry.tracked)) {
-      const result = await Inventory.updateOne({ _id: line.inventory }, { $inc: { quantity_in_stock: line.quantity } }, { session });
+      const result = await Inventory.updateOne({ _id: line.inventory, stock_policy: "TRACKED" },
+        { $inc: { quantity_in_stock: line.quantity, revision: 1 } }, { session });
       if (!result.matchedCount) reject(503, "Stock reconciliation requires review.");
     }
   }

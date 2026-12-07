@@ -5,6 +5,8 @@ const { upload } = require("../utils/middleware");
 const { protect } = require('../utils/middleware/authmiddleware')
 const { uploadToCloudinary } = require('../utils/middleware/multer-s3-middleware.js');
 
+router.use(require("./storeInventory"));
+
 //store routes
 router.post(
   "/createstore",
