@@ -22,4 +22,14 @@ function isPurchasableInventory(value) {
   if (value.migration_status !== "VERIFIED") reasons.push("NOT_VERIFIED");
   return { ok: reasons.length === 0, reasons };
 }
-module.exports = { isPurchasableInventory };
+function isPurchasableItem(item) {
+  const status = item?.item_status?.at(-1)?.status;
+  return Boolean(typeof status === "string" && status.toLowerCase() === "public" &&
+    ["Product", "Meal", "Utensil"].includes(item.item_type) && item.item_name);
+}
+
+function isPurchasableStore(store) {
+  return Boolean(store?.status === "PUBLIC" && store.store_name && store.currency?.name === "USD");
+}
+
+module.exports = { isPurchasableInventory, isPurchasableItem, isPurchasableStore };

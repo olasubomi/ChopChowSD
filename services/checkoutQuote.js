@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { isPurchasableInventory } = require("./inventoryAvailability");
+const { isPurchasableInventory, isPurchasableItem, isPurchasableStore } = require("./inventoryAvailability");
 const { buildSupplierOrders } = require("./checkoutGrouping");
 
 const REGIONS = ["SAN_DIEGO_CA", "CHARLOTTE_NC", "DURHAM_NC"];
@@ -44,10 +44,8 @@ function tax(amount, rate) {
   return Number((numerator + 5000n) / 10000n);
 }
 function available(offer, policy, region) {
-  const item = offer.item, supplier = offer.store;
-  return Boolean(isPurchasableInventory(offer).ok && item?.item_status?.at(-1)?.status?.toLowerCase() === "public" &&
-    item.item_available !== false && ["Product","Meal","Utensil"].includes(item.item_type) && item.item_name &&
-    supplier?.status === "PUBLIC" && supplier.store_name && supplier.currency?.name === "USD" && offer.currency === "USD" &&
+  return Boolean(isPurchasableInventory(offer).ok &&
+    isPurchasableItem(offer.item) && isPurchasableStore(offer.store) && offer.currency === "USD" &&
     policy?.region === region && ["CHOP_CHOW","THIRD_PARTY"].includes(policy.owner_type) &&
     money(offer.tax_bps) && offer.tax_bps <= 10000 && money(offer.unit_discount_cents ?? 0) &&
     (offer.unit_discount_cents || 0) <= offer.price_cents);

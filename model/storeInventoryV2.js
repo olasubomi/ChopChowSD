@@ -28,7 +28,8 @@ const schema = new mongoose.Schema({
   source_item_id: { type: mongoose.Schema.Types.ObjectId },
   migration_status: {
     type: String, enum: ["REVIEW", "VERIFIED"], default: "REVIEW"
-  }
+  },
+  revision: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 }
 }, { timestamps: true, collection: "store_inventories_v2" });
 
 // Only one authoritative inventory offering per item and store.
