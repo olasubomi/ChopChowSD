@@ -21,7 +21,7 @@ async function requireStoreOwner(req,res,next) {
     next();
   } catch (error) { next(error); }
 }
-const editable = new Set(["store_name","description","supplier_address","hours","currency","email","profile_picture","background_picture"]);
+const editable = new Set(["store_name","description","supplier_address","hours","currency","email","phone_number","profile_picture","background_picture"]);
 function restrictStoreUpdate(req,res,next) {
   if (Object.keys(req.query || {}).length || Object.keys(req.body || {}).some(key => !editable.has(key))) return res.status(400).json({message:"Unsupported store update fields."});
   next();
