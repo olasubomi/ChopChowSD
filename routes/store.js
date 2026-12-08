@@ -6,6 +6,7 @@ const { protect } = require('../utils/middleware/authmiddleware')
 const { uploadToCloudinary } = require('../utils/middleware/multer-s3-middleware.js');
 
 router.use(require("./storeInventory"));
+const { requireVerifiedActor, requireStoreOwner, restrictStoreUpdate } = require("../utils/middleware/storeAuthorization");
 
 //store routes
 router.post(
@@ -22,17 +23,19 @@ router.get("/top-supplier", StoreController.topSupplier);
 router.get("/getallstores/:page", StoreController.getStores); // sort by location/rating
 router.get("/store/:name", StoreController.queryStore);
 router.post("/list/:address", StoreController.queryStoreByAddress);
-router.post("/add-user/:storeId", StoreController.addUserToStore);
+router.post("/add-user/:storeId", requireVerifiedActor, requireStoreOwner, StoreController.addUserToStore);
 router.patch('/claimstore/:id', StoreController.claimStore)
-router.delete('/removeuser/:userId/:storeId', StoreController.removeUserFromStore)
+router.delete('/removeuser/:userId/:storeId', requireVerifiedActor, requireStoreOwner, StoreController.removeUserFromStore)
 
 
 router.get('/user/:userId', StoreController.getAllStoresForAuser)
 
 router.put(
   "/updatestore/:storeId",
+  requireVerifiedActor,
+  requireStoreOwner,
   uploadToCloudinary.any(),
-  verifyAuthentication,
+  restrictStoreUpdate,
   StoreController.updateStore
 );
 
