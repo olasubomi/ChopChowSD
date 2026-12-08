@@ -26,4 +26,18 @@ function restrictStoreUpdate(req,res,next) {
   if (Object.keys(req.query || {}).length || Object.keys(req.body || {}).some(key => !editable.has(key))) return res.status(400).json({message:"Unsupported store update fields."});
   next();
 }
-module.exports = {requireVerifiedActor,requireStoreOwner,restrictStoreUpdate};
+function requireSelf(req,res,next) {
+  if (!validId(req.params.userId) || req.params.userId.toLowerCase() !== req.storeActor.toLowerCase()) return res.status(403).json({message:"Account access required."});
+  next();
+}
+function restrictStoreCreate(req,res,next) {
+  const body = req.body || {};
+  if (Object.keys(body).some(key => !editable.has(key) && key !== "store_owner")) return res.status(400).json({message:"Unsupported store creation fields."});
+  if (body.store_owner && body.store_owner !== req.storeActor) return res.status(403).json({message:"Cannot assign another store owner."});
+  req.body = {...body,store_owner:req.storeActor,status:"PENDING"};
+  next();
+}
+function blockUnsafeDeletion(req,res) {
+  return res.status(409).json({message:"Store deletion requires a dependency review."});
+}
+module.exports = {requireVerifiedActor,requireStoreOwner,restrictStoreUpdate,requireSelf,restrictStoreCreate,blockUnsafeDeletion};
