@@ -515,18 +515,11 @@ class UserService {
       const otp = require("node:crypto").randomInt(100000, 1000000);
       const user = await findUser({ email });
 
-      const email_token = await bcrypt.hash(otp.toString(), 10)
-      if (!user) throw { message: "User not found" };
-      await updateUser(
-        { _id: user.id },
-        {
-          email_token,
-          email_token_expires_at: new Date(Date.now() + 10 * 60 * 1000),
-        }
-      );
-
-
-
+      if (!user) throw {code:400,message:"Unable to request verification code"};
+      const email_token = await bcrypt.hash(otp.toString(), 10);
+      const now = new Date();
+      const updated = await User.findOneAndUpdate({_id:user.id,$or:[{email_token_sent_at:{$exists:false}},{email_token_sent_at:null},{email_token_sent_at:{$lte:new Date(now.getTime()-60000)}}]},{$set:{email_token,email_token_sent_at:now,email_token_attempts:0,email_token_expires_at:new Date(now.getTime()+600000)}},{new:true});
+      if (!updated) throw {code:429,message:"Please wait before requesting another code"};
       await signUpEmail(otp.toString(), user);
       return;
     } catch (e) {
@@ -541,9 +534,11 @@ class UserService {
       if (!user) throw { message: "User not found" };
 
       if (typeof otp !== "string" || !/^\d{6}$/.test(otp) || !user.email_token || !user.email_token_expires_at || user.email_token_expires_at <= new Date()) throw {code:400,message:"Incorrect or expired OTP"};
+      const attempt = await User.findOneAndUpdate({_id:user.id,email_token:user.email_token,email_token_expires_at:{$gt:new Date()},email_token_attempts:{$lt:5}},{$inc:{email_token_attempts:1}},{new:true});
+      if (!attempt) throw {code:400,message:"Incorrect or expired OTP; request a new code"};
       const compareToken = await bcrypt.compare(otp, user.email_token)
       if (compareToken) {
-        const consumed = await User.findOneAndUpdate({_id:user.id,email_token:user.email_token,email_token_expires_at:{$gt:new Date()}},{$set:{email_verified:true,isVerified:true},$unset:{email_token:1,email_token_expires_at:1}},{new:true});
+        const consumed = await User.findOneAndUpdate({_id:user.id,email_token:user.email_token,email_token_expires_at:{$gt:new Date()}},{$set:{email_verified:true,isVerified:true},$unset:{email_token:1,email_token_expires_at:1,email_token_attempts:1}},{new:true});
         if (!consumed) throw {code:400,message:"Incorrect or expired OTP"};
         const generatedToken = await generateAccessTokens({
           id: user._id,
