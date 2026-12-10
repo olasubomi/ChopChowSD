@@ -2,6 +2,7 @@
 
 const { User, Supplier } = require("../../db/dbMongo/config/db_buildSchema");
 const { validateToken } = require("../../repository/user");
+const { Types } = require("mongoose");
 
 const validId = value => typeof value === "string" && /^[a-f\d]{24}$/i.test(value);
 const listingFields = new Set([
@@ -40,6 +41,21 @@ async function requireVerifiedActor(req, res, next) {
       return res.status(403).json({ message: "Verified account required." });
     }
     req.storeActor = actor;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function requireStoreModerator(req, res, next) {
+  try {
+    // The legacy platform flag is stored in MongoDB but is not a User schema path.
+    const admin = await User.collection.findOne({
+      _id: new Types.ObjectId(req.storeActor), isVerified: true, super_app_admin: true
+    }, { projection: { isVerified: 1, super_app_admin: 1 } });
+    if (admin?.isVerified !== true || admin?.super_app_admin !== true) {
+      return res.status(403).json({ message: "Platform administrator access required." });
+    }
     next();
   } catch (error) {
     next(error);
@@ -149,6 +165,6 @@ function restrictStoreCreate(req, res, next) {
 }
 
 module.exports = {
-  validId, verifiedActor, requireVerifiedActor, managedBy, profileScope,
+  validId, verifiedActor, requireVerifiedActor, requireStoreModerator, managedBy, profileScope,
   storeAccess, requireStoreAccess, requireSelf, restrictStoreUpdate, restrictStoreCreate
 };

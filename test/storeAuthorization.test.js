@@ -151,4 +151,57 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     assert.equal(persisted.newsletter_subscription, false);
     assert.deepEqual(persisted.user_type, ["customer", "supplier"]);
   });
+
+  await t.test("verified platform moderation is separate from store and purchasing access", async () => {
+    const moderator = new mongoose.Types.ObjectId();
+    const unverifiedModerator = new mongoose.Types.ObjectId();
+    const malformedModerator = new mongoose.Types.ObjectId();
+    const pendingStore = new mongoose.Types.ObjectId();
+    await db.collection("users").insertMany([
+      { _id: moderator, isVerified: true, super_app_admin: true },
+      { _id: unverifiedModerator, isVerified: false, super_app_admin: true },
+      { _id: malformedModerator, isVerified: true, super_app_admin: [true] }
+    ]);
+    await db.collection("users").updateOne({ _id: second }, { $set: { sub_app_admin: true } });
+    await db.collection("suppliers").insertOne({
+      _id: pendingStore, store_name: "Awaiting moderation", status: "PENDING",
+      store_owner: owner, store_sub_admins: [delegate]
+    });
+    const detail = "/stores/moderation/" + pendingStore;
+    const publicDetail = "/stores/getstore/" + pendingStore;
+    const change = detail + "/status";
+    assert.equal((await request(null, detail)).status, 401);
+    assert.equal((await request(null, publicDetail)).status, 404);
+    for (const actor of [owner, delegate, second, unverifiedModerator, malformedModerator]) {
+      assert.equal((await request(actor, detail)).status, 403);
+      assert.equal((await request(actor, change, "PATCH", { status: "PUBLIC" })).status, 403);
+    }
+    const review = await request(moderator, detail);
+    assert.equal(review.status, 202);
+    assert.equal(review.body.data.supplier.status, "PENDING");
+    assert.equal(review.body.data.supplier.has_owner, true);
+    assert.equal(Object.hasOwn(review.body.data.supplier, "store_owner"), false);
+    assert.equal(Object.hasOwn(review.body.data.supplier, "store_sub_admins"), false);
+    assert.equal((await request(moderator, "/stores/manage/" + pendingStore)).status, 403);
+    assert.deepEqual((await request(moderator, "/stores/inventory-v2/managed-stores")).body.stores, []);
+    assert.equal((await request(moderator, "/stores/moderation/invalid")).status, 400);
+    const missing = new mongoose.Types.ObjectId();
+    assert.equal((await request(moderator, "/stores/moderation/" + missing)).status, 404);
+    assert.equal((await request(moderator, "/stores/moderation/" + missing + "/status", "PATCH", { status: "PUBLIC" })).status, 404);
+    assert.equal((await request(moderator, change, "PATCH", { status: "PRIVATE" })).status, 400);
+    assert.equal((await request(moderator, change, "PATCH", { status: "PUBLIC", store_name: "Not moderation" })).status, 400);
+    assert.equal((await request(moderator, change + "?mode=profile", "PATCH", { status: "PUBLIC" })).status, 400);
+    for (const status of ["PUBLIC", "PENDING", "REJECTED"]) {
+      const changed = await request(moderator, change, "PATCH", { status });
+      assert.equal(changed.status, 202);
+      assert.equal(changed.body.data.supplier.status, status);
+      assert.equal((await request(null, publicDetail)).status, status === "PUBLIC" ? 202 : 404);
+    }
+    const stored = await Supplier.findById(pendingStore).lean();
+    assert.equal(stored.store_name, "Awaiting moderation");
+    assert.equal(String(stored.store_owner), String(owner));
+    assert.deepEqual(stored.store_sub_admins.map(String), [String(delegate)]);
+    assert.equal((await Supplier.findById(firstStore).lean()).status, "PUBLIC");
+    assert.equal(await StoreCheckoutPolicy.countDocuments(), 0);
+  });
 });

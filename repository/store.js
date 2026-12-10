@@ -8,6 +8,11 @@ const listingFields = "store_name phone_number profile_picture background_pictur
 const managementFields = listingFields + " store_owner";
 const staffFields = "_id first_name last_name username profile_picture";
 
+function publicStore(record) {
+  const { store_owner, ...listing } = record;
+  return { ...listing, has_owner: Boolean(store_owner) };
+}
+
 function storeError(status, message) {
   return Object.assign(new Error(message), { status });
 }
@@ -262,15 +267,20 @@ const getStore = async (filter, { management = false, staff = false, includeItem
   if (staff) query.populate({ path: "store_sub_admins", select: staffFields });
   const record = await query.lean();
   if (!record) return null;
-  const { store_owner, ...publicStore } = record;
   const supplier = management ? { ...record, store_sub_admins: record.store_sub_admins ?? [] } :
-    { ...publicStore, has_owner: Boolean(store_owner) };
+    publicStore(record);
   if (!includeItems) return { supplier };
-  const items = store_owner
-    ? (await Item.find({ user: store_owner, "item_status.status": /^public$/i }).lean())
+  const items = record.store_owner
+    ? (await Item.find({ user: record.store_owner, "item_status.status": /^public$/i }).lean())
         .filter(item => String(item.item_status?.at(-1)?.status).toLowerCase() === "public")
     : [];
   return { supplier, items };
+};
+
+const moderateStore = async (storeId, status) => {
+  const store = await Supplier.findOneAndUpdate({ _id: storeId }, { $set: { status } },
+    { new: true, runValidators: true }).select(managementFields).lean();
+  return store && { supplier: publicStore(store) };
 };
 
 const getAllSupplier = async (filter, req) => {
@@ -411,6 +421,7 @@ module.exports = {
   getAllStores,
   createStore,
   updateStore,
+  moderateStore,
   getStore,
   deleteStore,
   getAllSupplier,

@@ -2,7 +2,7 @@ const router = require("express").Router();
 const StoreController = require("../controllers/StoreController/store.controller");
 const { uploadToCloudinary } = require("../utils/middleware/multer-s3-middleware.js");
 const {
-  requireVerifiedActor, requireStoreAccess, requireSelf, restrictStoreUpdate, restrictStoreCreate
+  requireVerifiedActor, requireStoreModerator, requireStoreAccess, requireSelf, restrictStoreUpdate, restrictStoreCreate
 } = require("../utils/middleware/storeAuthorization");
 
 const owner = requireStoreAccess(true);
@@ -14,6 +14,8 @@ const photos = uploadToCloudinary.fields([
 router.use(require("./storeInventory"));
 router.post("/createstore", requireVerifiedActor, photos, restrictStoreCreate, StoreController.createStore);
 router.get("/manage/:storeId", requireVerifiedActor, editor, StoreController.getManagedStore);
+router.get("/moderation/:storeId", requireVerifiedActor, requireStoreModerator, StoreController.getStoreForModeration);
+router.patch("/moderation/:storeId/status", requireVerifiedActor, requireStoreModerator, StoreController.updateStoreModerationStatus);
 router.get("/getstore/:storeId", StoreController.getStore);
 router.get("/all-supplier/:page", StoreController.allSupplier);
 router.get("/top-supplier", StoreController.topSupplier);

@@ -2,6 +2,9 @@ const { Response } = require("http-status-codez");
 const StoreService = require("../../services/storeService");
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
 const { validId, verifiedActor, managedBy, profileScope, storeAccess } = require("../../utils/middleware/storeAuthorization");
+const { moderateStore } = require("../../repository/store");
+
+const moderationStatuses = new Set(["PUBLIC", "PENDING", "REJECTED"]);
 
 function managementError(res, error) {
   if (error.status) return res.status(error.status).json({ message: error.message });
@@ -80,6 +83,28 @@ module.exports = {
       const scope = profileScope(req.params.storeId, req.storeActor, access.canManageStaff);
       const store = await StoreService.getSinglStore(scope, { management: true, staff: access.canManageStaff });
       return storeResponse(res, store && { ...store, access });
+    } catch (error) {
+      return managementError(res, error);
+    }
+  },
+
+  getStoreForModeration: async (req, res) => {
+    if (!validId(req.params.storeId)) return res.status(400).json({ message: "Invalid store." });
+    try {
+      return storeResponse(res, await StoreService.getSinglStore({ _id: req.params.storeId }));
+    } catch (error) {
+      return managementError(res, error);
+    }
+  },
+
+  updateStoreModerationStatus: async (req, res) => {
+    if (!validId(req.params.storeId)) return res.status(400).json({ message: "Invalid store." });
+    const body = req.body ?? {};
+    if (Object.keys(req.query ?? {}).length || Object.keys(body).length !== 1 || !moderationStatuses.has(body.status)) {
+      return res.status(400).json({ message: "Choose Public, Pending or Rejected." });
+    }
+    try {
+      return storeResponse(res, await moderateStore(req.params.storeId, body.status));
     } catch (error) {
       return managementError(res, error);
     }
