@@ -177,6 +177,8 @@ const userSchema = new Schema(
 
     driver_order_regions: [{ type: String }],
 
+    driver_vehicle_registration_jurisdiction: { type: String },
+    driver_insurance_jurisdiction: { type: String },
     driver_car_type: { type: String },
 
     driver_car_color: { type: String },
