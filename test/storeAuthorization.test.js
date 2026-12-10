@@ -165,7 +165,7 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     await db.collection("users").updateOne({ _id: second }, { $set: { sub_app_admin: true } });
     await db.collection("suppliers").insertOne({
       _id: pendingStore, store_name: "Awaiting moderation", status: "PENDING",
-      store_owner: owner, store_sub_admins: [delegate]
+      store_sub_admins: [delegate]
     });
     const detail = "/stores/moderation/" + pendingStore;
     const publicDetail = "/stores/getstore/" + pendingStore;
@@ -180,10 +180,18 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     const review = await request(moderator, detail);
     assert.equal(review.status, 202);
     assert.equal(review.body.data.supplier.status, "PENDING");
-    assert.equal(review.body.data.supplier.has_owner, true);
+    assert.equal(review.body.data.supplier.has_owner, false);
     assert.equal(Object.hasOwn(review.body.data.supplier, "store_owner"), false);
     assert.equal(Object.hasOwn(review.body.data.supplier, "store_sub_admins"), false);
     assert.equal((await request(moderator, "/stores/manage/" + pendingStore)).status, 403);
+    const moderationList = "/stores/moderation/list/1?status=PENDING&store_key=Awaiting";
+    assert.equal((await request(null, moderationList)).status, 401);
+    assert.equal((await request(delegate, moderationList)).status, 403);
+    const listed = await request(moderator, moderationList);
+    assert.equal(listed.status, 202);
+    assert.equal(listed.body.data.count, 1);
+    assert.deepEqual(listed.body.data.products.map(store => store._id), [String(pendingStore)]);
+    assert.equal(Object.hasOwn(listed.body.data.products[0], "store_sub_admins"), false);
     assert.deepEqual((await request(moderator, "/stores/inventory-v2/managed-stores")).body.stores, []);
     assert.equal((await request(moderator, "/stores/moderation/invalid")).status, 400);
     const missing = new mongoose.Types.ObjectId();
@@ -207,7 +215,7 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     }
     const stored = await Supplier.findById(pendingStore).lean();
     assert.equal(stored.store_name, "Awaiting moderation");
-    assert.equal(String(stored.store_owner), String(owner));
+    assert.equal(stored.store_owner, undefined);
     assert.deepEqual(stored.store_sub_admins.map(String), [String(delegate)]);
     assert.equal((await Supplier.findById(firstStore).lean()).status, "PUBLIC");
     assert.equal(await StoreCheckoutPolicy.countDocuments(), 0);

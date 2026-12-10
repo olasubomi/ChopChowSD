@@ -14,6 +14,7 @@ const photos = uploadToCloudinary.fields([
 router.use(require("./storeInventory"));
 router.post("/createstore", requireVerifiedActor, photos, restrictStoreCreate, StoreController.createStore);
 router.get("/manage/:storeId", requireVerifiedActor, editor, StoreController.getManagedStore);
+router.get("/moderation/list/:page", requireVerifiedActor, requireStoreModerator, StoreController.listStoresForModeration);
 router.get("/moderation/:storeId", requireVerifiedActor, requireStoreModerator, StoreController.getStoreForModeration);
 router.patch("/moderation/:storeId/status", requireVerifiedActor, requireStoreModerator, StoreController.updateStoreModerationStatus);
 router.get("/getstore/:storeId", StoreController.getStore);

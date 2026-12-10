@@ -2,7 +2,7 @@ const { Response } = require("http-status-codez");
 const StoreService = require("../../services/storeService");
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
 const { validId, verifiedActor, managedBy, profileScope, storeAccess } = require("../../utils/middleware/storeAuthorization");
-const { moderateStore } = require("../../repository/store");
+const { listStoresForModeration, moderateStore } = require("../../repository/store");
 
 const moderationStatuses = new Set(["PUBLIC", "PENDING", "REJECTED"]);
 
@@ -92,6 +92,18 @@ module.exports = {
     if (!validId(req.params.storeId)) return res.status(400).json({ message: "Invalid store." });
     try {
       return storeResponse(res, await StoreService.getSinglStore({ _id: req.params.storeId }, { includeItems: true }));
+    } catch (error) {
+      return managementError(res, error);
+    }
+  },
+
+  listStoresForModeration: async (req, res) => {
+    const page = Number(req.params.page);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 10000) {
+      return res.status(400).json({ message: "Invalid store page." });
+    }
+    try {
+      return storeResponse(res, await listStoresForModeration(page, req.query));
     } catch (error) {
       return managementError(res, error);
     }

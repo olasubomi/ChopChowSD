@@ -283,11 +283,36 @@ const moderateStore = async (storeId, status) => {
   return store && { supplier: publicStore(store) };
 };
 
+function storeNameSearch(name) {
+  return { $regex: name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+}
+
+const listStoresForModeration = async (page, filters) => {
+  const query = {};
+  if (typeof filters.store_key === "string" && filters.store_key.trim()) {
+    query.store_name = storeNameSearch(filters.store_key.trim().slice(0, 120));
+  }
+  const status = typeof filters.status === "string" ? filters.status.toUpperCase() : "";
+  if (["PUBLIC", "PENDING", "REJECTED", "DRAFT"].includes(status)) query.status = status;
+  const sort = {};
+  for (const [field, direction] of Object.entries({
+    store_name: filters.store_name, "supplier_address.country": filters.country, createdAt: filters.createdAt,
+  })) {
+    if (direction === "1" || direction === "-1") sort[field] = Number(direction);
+  }
+  sort._id = -1;
+  const pageSize = 10;
+  const [stores, count] = await Promise.all([
+    Supplier.find(query).select(managementFields).sort(sort).skip((page - 1) * pageSize).limit(pageSize).lean(),
+    Supplier.countDocuments(query),
+  ]);
+  return { products: stores.map(publicStore), count };
+};
+
 const getAllSupplier = async (name) => {
-  const literalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const stores = await Supplier.find({
     status: "PUBLIC",
-    store_name: { $regex: literalName, $options: "i" }
+    store_name: storeNameSearch(name),
   }).select(managementFields).lean();
   return { supplier: stores.map(publicStore) };
 };
@@ -401,6 +426,7 @@ module.exports = {
   getAllStores,
   createStore,
   updateStore,
+  listStoresForModeration,
   moderateStore,
   getStore,
   deleteStore,
