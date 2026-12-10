@@ -512,7 +512,7 @@ class UserService {
   static async sendEmailOTP(email) {
     try {
       // confirm verification edge cases,
-      const otp = Math.floor(Math.random() * (999999 - 100000 + 1)) + 100000;
+      const otp = require("node:crypto").randomInt(100000, 1000000);
       const user = await findUser({ email });
 
       const email_token = await bcrypt.hash(otp.toString(), 10)
@@ -521,11 +521,11 @@ class UserService {
         { _id: user.id },
         {
           email_token,
+          email_token_expires_at: new Date(Date.now() + 10 * 60 * 1000),
         }
       );
 
 
-      console.log('req.body.email', otp.toString(), email)
 
       await signUpEmail(otp.toString(), user);
       return;
@@ -540,21 +540,11 @@ class UserService {
 
       if (!user) throw { message: "User not found" };
 
+      if (typeof otp !== "string" || !/^\d{6}$/.test(otp) || !user.email_token || !user.email_token_expires_at || user.email_token_expires_at <= new Date()) throw {code:400,message:"Incorrect or expired OTP"};
       const compareToken = await bcrypt.compare(otp, user.email_token)
-      console.log('compareToken', compareToken)
       if (compareToken) {
-        await updateUser(
-          { _id: user.id },
-          {
-            $set: {
-              email_verified: true,
-              isVerified: true
-            }
-
-
-
-          }
-        );
+        const consumed = await User.findOneAndUpdate({_id:user.id,email_token:user.email_token,email_token_expires_at:{$gt:new Date()}},{$set:{email_verified:true,isVerified:true},$unset:{email_token:1,email_token_expires_at:1}},{new:true});
+        if (!consumed) throw {code:400,message:"Incorrect or expired OTP"};
         const generatedToken = await generateAccessTokens({
           id: user._id,
           username: user.username,
@@ -571,10 +561,10 @@ class UserService {
           message: "Authentication successful!",
           token: generatedToken,
           refreshToken: generatedRefreshToken,
-          user: user,
+          user: consumed,
         };
       }
-      throw { message: "Incorrect OTP" };
+      throw { code:400,message: "Incorrect OTP" };
 
     } catch (e) {
       throw e
