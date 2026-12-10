@@ -132,6 +132,8 @@ const userSchema = new Schema(
       },
     ],
 
+    driver_status: { type: String, enum: ['NOT_REGISTERED', 'PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED'], default: 'NOT_REGISTERED' },
+    driver_application_submitted_at: Date,
     driver_mode: Boolean,
 
     driver_hours: Array,
