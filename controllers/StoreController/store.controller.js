@@ -1,81 +1,54 @@
 const { Response } = require("http-status-codez");
 const StoreService = require("../../services/storeService");
-const UserService = require('../../services/UserService')
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
+const { validId, verifiedActor, managedBy, profileScope, storeAccess } = require("../../utils/middleware/storeAuthorization");
+
+function managementError(res, error) {
+  if (error.status) return res.status(error.status).json({ message: error.message });
+  if (["CastError", "ValidationError"].includes(error.name)) return res.status(400).json({ message: "Invalid store details." });
+  console.error("Store management failed", error.name, error.code || "");
+  return res.status(500).json({ message: "Store management could not be completed." });
+}
+
+function storeResponse(res, store) {
+  if (!store) return res.status(404).json({ message: "Store not found." });
+  return res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
+}
+
+function managementAccess({ canEditProfile, canManageStaff, canEditCurrency }) {
+  return { canEditProfile, canManageStaff, canEditCurrency };
+}
 
 module.exports = {
   createStore: async (req, res) => {
     try {
-      // req.body.store_owner = req.decoded.id;
-
-      const store = await StoreService.createStore(req.body, req.files);
-      const userId = req.user._id.toString();
-      // const user = await UserService.updateUserProfile({ _id: userId }, { user_type: "supplier" })
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
+      return storeResponse(res, await StoreService.createStore(req.body, req.files));
     } catch (error) {
-      return res
-        .status(error.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return managementError(res, error);
     }
   },
 
   updateStore: async (req, res) => {
     try {
-      const store = await StoreService.updateStore(
-        { _id: req.params.storeId, ...req.query },
-        req.body,
-        req.files || req.file || null
-      );
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
+      const scope = profileScope(req.params.storeId, req.storeActor, Object.hasOwn(req.body, "currency"));
+      return storeResponse(res, await StoreService.updateStore(scope, req.body, req.files));
     } catch (error) {
-      return res
-        .status((error && error.code) || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return managementError(res, error);
     }
   },
 
-  claimStore: async (req, res) => {
-    try {
-      const store = await StoreService.claimStore(
-        { _id: req.params.id },
-        req.body,
-        req.files || req.file || null
-      );
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
-    } catch (error) {
-      return res
-        .status(error.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
-    }
+  claimStore: (req, res) => {
+    if (!validId(req.params.id)) return res.status(400).json({ message: "Invalid store." });
+    return res.status(409).json({ message: "Store claims are paused until private ownership proof submission is available." });
   },
 
   removeUserFromStore: async (req, res) => {
+    if (!validId(req.params.userId)) return res.status(400).json({ message: "Invalid account." });
     try {
-      const store = await StoreService.removeUserFromStore(
-        req.params.userId,
-        req.params.storeId
-      );
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
+      const scope = profileScope(req.params.storeId, req.storeActor, true);
+      return storeResponse(res, await StoreService.removeUserFromStore(req.params.userId, scope));
     } catch (error) {
-      return res
-        .status(error.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return managementError(res, error);
     }
   },
 
@@ -101,29 +74,42 @@ module.exports = {
     }
   },
 
-  getStore: async (req, res) => {
+  getManagedStore: async (req, res) => {
     try {
-      let query = {}
-
-      if (req.query?.userId) {
-        query.store_owner = req.query?.userId
-      } else {
-        query._id = req.params.storeId
-      }
-      console.log('uqery', query)
-      const store = await StoreService.getSinglStore(query, req);
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
+      const access = managementAccess(req.storeAccess);
+      const scope = profileScope(req.params.storeId, req.storeActor, access.canManageStaff);
+      const store = await StoreService.getSinglStore(scope, { management: true, staff: access.canManageStaff });
+      return storeResponse(res, store && { ...store, access });
     } catch (error) {
-      res
-        .status(error?.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return managementError(res, error);
     }
   },
 
+  getStore: async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const { storeId } = req.params;
+      const actor = await verifiedActor(req);
+      if (storeId === "user" && req.query.userId) {
+        if (!validId(req.query.userId) || req.query.userId.toLowerCase() !== actor) {
+          return res.status(403).json({ message: "Account access required." });
+        }
+        return storeResponse(res, await StoreService.getSinglStore({ store_owner: actor }, { management: true }));
+      }
+      if (!validId(storeId)) return res.status(400).json({ message: "Invalid store." });
+      if (actor) {
+        const access = await storeAccess(storeId, actor);
+        if (access) {
+          const scope = profileScope(storeId, actor, access.canManageStaff);
+          const store = await StoreService.getSinglStore(scope, { management: true, staff: access.canManageStaff, includeItems: true });
+          if (store) return storeResponse(res, { ...store, access: managementAccess(access) });
+        }
+      }
+      return storeResponse(res, await StoreService.getSinglStore({ _id: storeId, status: "PUBLIC" }, { includeItems: true }));
+    } catch (error) {
+      return managementError(res, error);
+    }
+  },
 
   allSupplier: async (req, res) => {
     try {
@@ -189,52 +175,27 @@ module.exports = {
   },
 
   addUserToStore: async (req, res) => {
+    const { email } = req.body ?? {};
+    const allowed = ["email", "first_name", "last_name", "number"];
+    if (typeof email !== "string" || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
+        Object.keys(req.body).some(key => !allowed.includes(key))) {
+      return res.status(400).json({ message: "Enter a valid existing account email." });
+    }
     try {
-      const store = await StoreService.addUserToStore(req.body, req.params.storeId);
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
+      const scope = profileScope(req.params.storeId, req.storeActor, true);
+      return storeResponse(res, await StoreService.addUserToStore(email.trim().toLowerCase(), scope));
     } catch (error) {
-      res
-        .status(error?.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return managementError(res, error);
     }
   },
 
   getAllStoresForAuser: async (req, res) => {
     try {
-      const store = await StoreService.getAllUserStore({
-        $or: [
-          { store_owner: req.params.userId },
-          { store_sub_admins: { $in: [req.params.userId] } }
-        ]
-      });
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
+      return storeResponse(res, await StoreService.getAllUserStore(managedBy(req.storeActor)));
     } catch (error) {
-      res
-        .status(error?.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return managementError(res, error);
     }
   },
 
-  deleteStore: async (req, res) => {
-    try {
-      const store = await StoreService.removeStore(req.params.storeId);
-      if (store) {
-        res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(store));
-      } else {
-        throw store;
-      }
-    } catch (error) {
-      return res
-        .status(error.code || Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
-    }
-  },
+  deleteStore: (req, res) => res.status(409).json({ message: "Store deletion requires a dependency review." })
 };

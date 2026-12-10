@@ -1,4 +1,3 @@
-const { validateStoreInformation } = require("../db/dbMongo/config/db_buildSchema");
 const {
   getAllStores,
   createStore,
@@ -6,98 +5,27 @@ const {
   getStore,
   deleteStore,
   getAllSupplierByAddress,
-  getAllStoresForUser,
-  checkStoreAvailability
+  getAllStoresForUser
 } = require("../repository/index");
 const { getAllSupplier, addUserToStoreAdmin, removeUserFromStore, allSupplier, getTopSuppliers } = require("../repository/store");
 
+function withPhotos(payload, files) {
+  const { profile_picture, background_picture, ...fields } = payload;
+  for (const [name, uploads] of Object.entries(files ?? {})) {
+    const location = uploads[0]?.path || uploads[0]?.location;
+    if (location) fields[name] = location;
+  }
+  return fields;
+}
+
 class StoreService {
-  static async createStore(payload, files) {
-    console.log({ files });
-    try {
-      if (files) {
-        files.map((file) => {
-          if (file?.fieldname === "profile_picture") {
-            payload.profile_picture = file?.location;
-          }
-          if (file?.fieldname === "background_picture") {
-            payload.background_picture = file?.location;
-          }
-        });
-      }
-      payload.supplier_address = payload.supplier_address ? JSON.parse(payload.supplier_address) : {};
-      payload.hours = payload.hours ? JSON.parse(payload.hours) : {};
-
-
-      return await createStore(payload);
-    } catch (error) {
-      console.log({ error });
-      throw error;
-    }
+  static createStore(payload, files) {
+    return createStore(withPhotos(payload, files));
   }
 
-  static async updateStore(filter, payload, files) {
-    try {
-      delete payload.profile_picture;
-      delete payload.background_picture
-      console.log(files)
-      if (files?.length) {
-
-        files.map((file) => {
-          if (file?.fieldname === "profile_picture") {
-            payload.profile_picture = file?.location;
-          }
-          if (file?.fieldname === "background_picture") {
-            payload.background_picture = file?.location;
-          }
-        });
-      }
-      console.log('payload--', payload)
-
-      if (payload.supplier_address) {
-        payload.supplier_address = JSON.parse(payload.supplier_address || "{}")
-
-      }
-      if (payload.hours) {
-        payload.hours = payload.hours ? JSON.parse(payload.hours) : {};
-      }
-      if (payload.currency) {
-        payload.currency = payload.currency ? JSON.parse(payload.currency) : {};
-      }
-      // for (let ele in payload) {
-      //   payload[ele] = JSON.parse(payload.ele)
-      // }
-
-      return await updateStore(filter, payload);
-    } catch (error) {
-      console.log({ error });
-      throw error;
-    }
+  static updateStore(filter, payload, files) {
+    return updateStore(filter, withPhotos(payload, files));
   }
-
-  static async claimStore(filter, payload, file) {
-    try {
-      if (file) {
-        payload.business_ownership_proof = file.location
-      }
-      const { error } = validateStoreInformation(payload);
-      const store = await checkStoreAvailability({
-        user: filter.userId,
-        store: filter.storeId
-      });
-      if (!Object.is(store, null)) {
-
-      }
-      console.log('errr', error)
-      if (error) throw new Error(error.details[0].message);
-
-      return await updateStore(filter, { business_information: payload });
-    } catch (error) {
-      console.log({ error });
-      throw error;
-    }
-  }
-
 
   static async getStores(page, filter) {
     try {
@@ -107,9 +35,9 @@ class StoreService {
     }
   }
 
-  static async getSinglStore(filter, req) {
+  static async getSinglStore(filter, options) {
     try {
-      return await getStore(filter, req);
+      return await getStore(filter, options);
     } catch (error) {
       throw error;
     }
@@ -163,9 +91,9 @@ class StoreService {
     }
   }
 
-  static async removeUserFromStore(userId, storeId) {
+  static async removeUserFromStore(userId, scope) {
     try {
-      return await removeUserFromStore(userId, storeId);
+      return await removeUserFromStore(userId, scope);
     } catch (error) {
       throw error;
     }
@@ -180,9 +108,9 @@ class StoreService {
   }
 
 
-  static async addUserToStore(user, storeId) {
+  static async addUserToStore(email, scope) {
     try {
-      return await addUserToStoreAdmin(user, storeId);
+      return await addUserToStoreAdmin(email, scope);
     } catch (error) {
       throw error;
     }
