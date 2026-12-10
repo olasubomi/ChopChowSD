@@ -10,6 +10,12 @@ const { verifyRefreshToken } = require("../utils/authentication/2.verifyTokenAut
 
 const { requireVerifiedActor } = require("../utils/middleware/storeAuthorization");
 const { submitApplication } = require("../services/driverApplication");
+const {upload: uploadPrivateDocument, uploadDocument, listOwnDocuments} = require("../services/driverDocumentStorage");
+router.get("/driver-documents", requireVerifiedActor, listOwnDocuments);
+router.post("/driver-documents", requireVerifiedActor, (req,res,next) => {
+  if(process.env.PRIVATE_DRIVER_DOCUMENTS_ENABLED !== "true") return res.status(503).json({message:"Private document storage is not enabled."});
+  uploadPrivateDocument(req,res,error => error ? res.status(400).json({message:"Invalid document upload."}) : next());
+}, uploadDocument);
 router.post("/driver-application", requireVerifiedActor, submitApplication);
 
 router.post("/signup", uploadToCloudinary.single('profile_picture'), transformObject, UserController.signUp);
