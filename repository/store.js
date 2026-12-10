@@ -11,10 +11,10 @@ const createStore = async (payload) => {
     const user = await User.findById(payload?.store_owner || payload?.store_admin)
     if (payload?.store_owner) {
       payload.store_admins = [payload?.store_owner]
-      user.user_type = ["customer", "supplier", "driver"]
+      user.user_type = [...new Set([...(Array.isArray(user.user_type) ? user.user_type : typeof user.user_type === "string" && user.user_type ? [user.user_type] : []), "customer", "supplier"])]
 
     } else if (payload?.store_admin) {
-      user.user_type = ["customer", "supplier", "driver"]
+      user.user_type = [...new Set([...(Array.isArray(user.user_type) ? user.user_type : typeof user.user_type === "string" && user.user_type ? [user.user_type] : []), "customer", "supplier"])]
       user.sub_store_admin = true
       payload.store_sub_admins = [payload.store_admin]
     }

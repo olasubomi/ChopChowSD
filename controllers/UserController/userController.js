@@ -1,3 +1,4 @@
+const { profileUpdate } = require("../../utils/profileFields");
 const UserService = require("../../services/UserService");
 const { Response } = require("http-status-codez");
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
@@ -219,7 +220,7 @@ module.exports = {
       }
       const updatedProfile = await UserService.updateUserProfile(
         { _id: req.params.userId },
-        req.body
+        profileUpdate(req.body)
       );
       if (updatedProfile) {
         res

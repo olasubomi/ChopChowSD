@@ -25,6 +25,10 @@ jobs:
         run: npm ci --force --ignore-scripts
       - name: Test Gmail API transport with mocked network
         run: node --test tests/gmailApiTransport.test.js
+      - name: Store authorization regression tests
+        run: node --test test/storeAuthorization.test.js
+      - name: Profile permission regression tests
+        run: node --test test/profileFields.test.js
       - name: Start isolated checkout replica set
         run: |
           docker run -d --name checkout-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all

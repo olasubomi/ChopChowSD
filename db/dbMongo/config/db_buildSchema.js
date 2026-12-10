@@ -14,7 +14,7 @@ const userSchema = new Schema(
     // user_type: { type: String, default: "customer", enum: ['supplier', 'customer', 'admin', 'driver'] },
 
     user_type: {
-      type: Array, default: ['customer', 'driver'],
+      type: [String], default: ['customer'],
     },
 
     profile_picture: { type: String },
@@ -132,6 +132,8 @@ const userSchema = new Schema(
       },
     ],
 
+    driver_status: { type: String, enum: ['NOT_REGISTERED', 'PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED'], default: 'NOT_REGISTERED' },
+    driver_application_submitted_at: Date,
     driver_mode: Boolean,
 
     driver_hours: Array,
@@ -175,6 +177,8 @@ const userSchema = new Schema(
 
     driver_order_regions: [{ type: String }],
 
+    driver_vehicle_registration_jurisdiction: { type: String },
+    driver_insurance_jurisdiction: { type: String },
     driver_car_type: { type: String },
 
     driver_car_color: { type: String },
