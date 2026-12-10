@@ -33,4 +33,35 @@ async function listOwnDocuments(req,res,next) {
     res.set("Cache-Control","no-store").json({documents});
   } catch(error) {next(error);}
 }
-module.exports={upload,uploadDocument,listOwnDocuments,isPdf};
+const {User} = require("../db/dbMongo/config/db_buildSchema");
+async function authorizedDocument(req) {
+  if (!/^[a-f0-9]{24}$/i.test(req.params.documentId)) return null;
+  const actor = await User.findById(req.storeActor).select("super_app_admin").lean();
+  if (!actor) return null;
+  const filter = {_id:req.params.documentId};
+  if (actor.super_app_admin !== true) filter.user = req.storeActor;
+  return DriverDocument.findOne(filter).select("+storage_id");
+}
+async function documentDownload(req,res,next) {
+  try {
+    if (process.env.PRIVATE_DRIVER_DOCUMENTS_ENABLED !== "true") return res.status(503).json({message:"Private document storage is not enabled."});
+    const doc = await authorizedDocument(req);
+    if (!doc) return res.status(404).json({message:"Document not found."});
+    const url = cloudinary.utils.private_download_url(doc.storage_id, "", {resource_type:"raw",type:"authenticated",expires_at:Math.floor(Date.now()/1000)+60,attachment:true});
+    res.set("Cache-Control","no-store").json({download_url:url,expires_in:60});
+  } catch(error) {next(error);}
+}
+async function verifyDocument(req,res,next) {
+  try {
+    if (process.env.PRIVATE_DRIVER_DOCUMENTS_ENABLED !== "true") return res.status(503).json({message:"Private document storage is not enabled."});
+    const admin = await User.exists({_id:req.storeActor,super_app_admin:true});
+    if (!admin) return res.status(403).json({message:"Administrator access required."});
+    if (!/^[a-f0-9]{24}$/i.test(req.params.documentId) || !["VERIFIED","REJECTED"].includes(req.body?.verification_status) || Object.keys(req.body).length !== 1) return res.status(400).json({message:"Invalid review."});
+    const filter = {_id:req.params.documentId,user:{$ne:req.storeActor},verification_status:"PENDING"};
+    if(req.body.verification_status === "VERIFIED") filter.expiry_date = {$gt:new Date()};
+    const doc = await DriverDocument.findOneAndUpdate(filter,{$set:{verification_status:req.body.verification_status,verified_by:req.storeActor,verified_at:new Date()}},{new:true}).select("document_type verification_status expiry_date");
+    if (!doc) return res.status(409).json({message:"Document unavailable for review."});
+    res.set("Cache-Control","no-store").json({document:doc});
+  } catch(error) {next(error);}
+}
+module.exports={upload,uploadDocument,listOwnDocuments,isPdf,documentDownload,verifyDocument};
