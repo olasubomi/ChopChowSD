@@ -62,6 +62,8 @@ const userSchema = new Schema(
       required: true,
     },
     email_token_expires_at: Date,
+    email_token_attempts: { type: Number, default: 0 },
+    email_token_sent_at: Date,
     email_token: {
 
       type: String,
