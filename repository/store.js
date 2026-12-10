@@ -283,50 +283,30 @@ const moderateStore = async (storeId, status) => {
   return store && { supplier: publicStore(store) };
 };
 
-const getAllSupplier = async (filter, req) => {
-  try {
-
-    const supplier = await Supplier.find({
-      store_name: { $regex: filter, $options: "i" }
-    }).populate(
-      "store_account_users"
-    )
-    if (supplier) {
-      return {
-        supplier,
-      }
-    } else {
-      return {}
-    }
-
-    // "sugggested_meals_and_products store_account_users"
-
-  } catch (error) {
-    console.log({ error });
-    throw {
-      error: error,
-      messsage: error.message || "Get single store operation failed",
-      code: error.code || 500,
-    };
-  }
+const getAllSupplier = async (name) => {
+  const literalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stores = await Supplier.find({
+    status: "PUBLIC",
+    store_name: { $regex: literalName, $options: "i" }
+  }).select(managementFields).lean();
+  return { supplier: stores.map(publicStore) };
 };
 
 const getAllSupplierByAddress = async (filter, payload) => {
   try {
 
     const supplier = await Supplier.find({
+      status: "PUBLIC",
       "supplier_address.address": { $regex: filter, $options: "i" }
-    }).populate(
-      "store_account_users"
-    )
+    }).select("store_name supplier_address hours").lean();
     if (supplier) {
       const mappedResp = supplier?.map((element) => {
-        const { lat = '', lng = '', address } = element.supplier_address
+        const { lat = '', lng = '', address } = element.supplier_address ?? {};
         if (lat && lng) {
           const currentMoment = moment()
           const distance = calculateDistanceInMiles(lat, lng, payload.lat, payload.lng);
           const currentDay = currentMoment.format('dddd')?.toLowerCase();
-          const currentHourStr = element?.hours[currentDay];
+          const currentHourStr = element.hours?.[currentDay];
 
           const isOpened = moment(currentHourStr?.from, 'HH:mm:ss').isBefore(currentMoment);
           const isClosed = moment(currentHourStr?.to, 'HH:mm:ss').isBefore(currentMoment);

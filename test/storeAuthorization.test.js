@@ -169,6 +169,7 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     });
     const detail = "/stores/moderation/" + pendingStore;
     const publicDetail = "/stores/getstore/" + pendingStore;
+    const publicSearch = "/stores/store/" + encodeURIComponent("Awaiting moderation");
     const change = detail + "/status";
     assert.equal((await request(null, detail)).status, 401);
     assert.equal((await request(null, publicDetail)).status, 404);
@@ -196,6 +197,13 @@ test("store management preserves listing, staff, and purchasing role boundaries"
       assert.equal(changed.status, 202);
       assert.equal(changed.body.data.supplier.status, status);
       assert.equal((await request(null, publicDetail)).status, status === "PUBLIC" ? 202 : 404);
+      const results = await request(null, publicSearch);
+      assert.equal(results.status, 202);
+      assert.deepEqual(results.body.data.supplier.map(store => store._id), status === "PUBLIC" ? [String(pendingStore)] : []);
+      for (const store of results.body.data.supplier) {
+        assert.equal(Object.hasOwn(store, "store_owner"), false);
+        assert.equal(Object.hasOwn(store, "store_sub_admins"), false);
+      }
     }
     const stored = await Supplier.findById(pendingStore).lean();
     assert.equal(stored.store_name, "Awaiting moderation");

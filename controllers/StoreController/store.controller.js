@@ -91,7 +91,7 @@ module.exports = {
   getStoreForModeration: async (req, res) => {
     if (!validId(req.params.storeId)) return res.status(400).json({ message: "Invalid store." });
     try {
-      return storeResponse(res, await StoreService.getSinglStore({ _id: req.params.storeId }));
+      return storeResponse(res, await StoreService.getSinglStore({ _id: req.params.storeId }, { includeItems: true }));
     } catch (error) {
       return managementError(res, error);
     }
