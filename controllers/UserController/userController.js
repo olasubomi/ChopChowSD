@@ -335,25 +335,21 @@ module.exports = {
   //
   sendEmailOTP: async (req, res) => {
     try {
-      await UserService.sendEmailOTP(req.body.email);
-      return res.status(200);
+      const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({message:"Enter a valid email address"});
+      await UserService.sendEmailOTP(email);
+      return res.status(200).json({success:true,message:"Verification code requested"});
     } catch (error) {
-      return res
-        .status(Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return res.status(error.code === 429 ? 429 : error.code === 400 ? 400 : 500).json({message:error.code === 429 ? "Please wait before requesting another code" : "Unable to request verification code"});
     }
   },
   verifyEmailOTP: async (req, res) => {
     try {
-      console.log("verify email line 320", req.body.email)
-      const result = await UserService.verifyEmailOTP(req.body.email, req.body.otp)
-      return res
-        .status(Response.HTTP_ACCEPTED)
-        .json(new SuccessResponse(result));
+      const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+      const result = await UserService.verifyEmailOTP(email, req.body?.otp);
+      return res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(result));
     } catch (error) {
-      return res
-        .status(Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return res.status(error.code === 400 ? 400 : 500).json({message:error.code === 400 ? "Incorrect or expired OTP" : "Unable to verify code"});
     }
   },
   requestNumber: async (req, res) => {
