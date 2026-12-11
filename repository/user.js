@@ -50,14 +50,7 @@ const deleteUser = async (id) => {
   }
 };
 
-const findUser = async (filter) => {
-  try {
-    return await User.findOne(filter).populate('notifications profile_picture')
-  } catch (error) {
-    console.log(error);
-    throw error;
-  }
-};
+const findUser = async (filter) => User.findOne(filter).populate("notifications profile_picture");
 
 const findUsers = async (filter, page) => {
   const limit = 10;

@@ -6,7 +6,7 @@ const { SupplierOrder, StoreCheckoutPolicy } = require("../model/supplierOrder")
 const { reject } = require("./checkoutQuote");
 
 const PAGE_SIZE = 25;
-const previousStatus = new Map([["ACCEPTED", "AWAITING_ACCEPTANCE"], ["READY", "ACCEPTED"]]);
+const fulfillmentSteps = ["AWAITING_ACCEPTANCE", "ACCEPTED", "READY", "FULFILLED"];
 
 function parseId(value) {
   if (typeof value !== "string" || !/^[a-f\d]{24}$/i.test(value)) {
@@ -52,23 +52,28 @@ async function listOrders(actor, before) {
 }
 
 async function updateStatus(actor, id, target) {
-  const expected = previousStatus.get(target);
-  if (!expected) reject(400, "Choose Accept or Ready for pickup.");
+  const step = fulfillmentSteps.indexOf(target);
+  if (step < 1) reject(400, "Choose Accept, Ready or Confirm pickup.");
   const filter = { _id: parseId(id), store: { $in: await assignedStores(actor) } };
-  const order = await SupplierOrder.findOne(filter).select("checkout status").lean();
+  const order = await SupplierOrder.findOne(filter).select("checkout").lean();
   if (!order) reject(404, "Supplier order unavailable.");
-  const paid = await CheckoutGroup.exists({ _id: order.checkout, orders: order._id, status: "PAYMENT_VERIFIED" });
-  if (!paid) reject(409, "This order is no longer available for fulfillment.");
+  const checkout = await CheckoutGroup.findOne({
+    _id: order.checkout, orders: order._id, status: "PAYMENT_VERIFIED"
+  }).select("fulfillment.method").lean();
+  if (!checkout) reject(409, "This order is no longer available for fulfillment.");
+  if (target === "FULFILLED" && checkout.fulfillment?.method !== "PICKUP") {
+    reject(409, "Only pickup orders can be marked as picked up.");
+  }
 
   // Compare and update the same document that a full refund moves out of fulfillment.
-  // A repeated request cannot append a second event or move a ready order backwards.
-  const updated = await SupplierOrder.findOneAndUpdate({ ...filter, status: expected }, {
+  // Repeated or delayed requests must not append a second event or move an order backwards.
+  const updated = await SupplierOrder.findOneAndUpdate({ ...filter, status: fulfillmentSteps[step - 1] }, {
     $set: { status: target },
     $push: { status_history: { status: target, changed_by: actor, changed_at: new Date() } }
   }, { new: true, runValidators: true }).select("status").lean();
   const current = updated || await SupplierOrder.findOne(filter).select("status").lean();
   if (!current) reject(404, "Supplier order unavailable.");
-  if (current.status === target || (target === "ACCEPTED" && current.status === "READY")) {
+  if (fulfillmentSteps.indexOf(current.status) >= step) {
     return { id: String(current._id), status: current.status };
   }
   reject(409, "The order status has changed. Refresh the order list.");
