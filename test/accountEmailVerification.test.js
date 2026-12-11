@@ -67,11 +67,11 @@ test("email verification over HTTP with a disposable database and captured mail"
     assert.equal(unknown.status, 200);
     assert.equal(messages.length, 0);
     const requests = await Promise.all([send(" SIGNUP@example.com "), send(email), send(email)]);
-    assert.deepEqual(requests.map(response => response.status).sort(), [200, 429, 429]);
-    assert.deepEqual(requests.find(response => response.status === 200).body, unknown.body);
-    assert.ok(requests.filter(response => response.status === 429).every(response =>
-      Number(response.headers.get("retry-after")) > 0 && Number(response.headers.get("retry-after")) <= 60 &&
-      response.headers.get("access-control-expose-headers") === "Retry-After"));
+    for (const response of requests) {
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body, unknown.body);
+      assert.equal(response.headers.get("retry-after"), null);
+    }
     assert.equal(messages.length, 1);
     const code = lastCode(email);
     const pending = await db.collection("users").findOne({ email });
@@ -119,6 +119,10 @@ test("email verification over HTTP with a disposable database and captured mail"
     assert.equal((await send(email, resetToken)).status, 401);
     assert.equal((await send(email, "invalid-session")).status, 401);
     assert.equal((await send(email, profileToken)).status, 200);
+    const cooldown = await send(email, profileToken);
+    assert.equal(cooldown.status, 429);
+    assert.ok(Number(cooldown.headers.get("retry-after")) > 0 && Number(cooldown.headers.get("retry-after")) <= 60);
+    assert.equal(cooldown.headers.get("access-control-expose-headers"), "Retry-After");
 
     const first = lastCode(email);
     assert.equal((await submit(email, first, otherToken)).status, 403);
@@ -173,13 +177,25 @@ test("email verification over HTTP with a disposable database and captured mail"
     assert.equal(unchanged.email_token, legacy.email_token);
 
     failingAddress = email;
-    assert.equal((await send(email)).status, 503);
+    const initialMessages = messages.length;
+    const publicFailure = await send(email);
+    const unknown = await send("unknown@example.com");
+    assert.equal(publicFailure.status, 200);
+    assert.deepEqual(publicFailure.body, unknown.body);
     assert.equal((await submit(email, lastCode(email))).status, 400);
     const failed = await db.collection("users").findOne({ email });
     assert.equal(failed.email_token, undefined);
     assert.equal(failed.email_token_expires_at, undefined);
     assert.ok(failed.email_token_sent_at instanceof Date);
-    assert.equal((await send(email)).status, 429);
+    const publicCooldown = await send(email);
+    assert.equal(publicCooldown.status, 200);
+    assert.deepEqual(publicCooldown.body, unknown.body);
+    assert.equal(publicCooldown.headers.get("retry-after"), null);
+    assert.equal(messages.length, initialMessages + 1);
+    await db.collection("users").updateOne({ email }, { $set: { email_token_sent_at: new Date(0) } });
+    const signedIn = await request("POST", "/user/signin", { email, password: "disposable-only-password" });
+    assert.equal((await send(email, signedIn.body.data.token)).status, 503);
+    assert.equal((await db.collection("users").findOne({ email })).email_token, undefined);
     failingAddress = undefined;
     await db.collection("users").updateOne({ email }, { $set: { email_token_sent_at: new Date(0) } });
     assert.equal((await send(email)).status, 200);

@@ -84,11 +84,14 @@ function requireVerificationSettings() {
   if (!process.env.SECRET) throw new EmailVerificationError(503, "Email verification is temporarily unavailable.");
 }
 
-function checkCooldown(sentAt, now) {
-  const remaining = Math.ceil((sentAt?.getTime() + cooldownMs - now.getTime()) / 1000);
-  if (remaining > 0) {
+function inCooldown(sentAt, now, signedIn) {
+  if (!sentAt) return false;
+  const remaining = Math.ceil((sentAt.getTime() + cooldownMs - now.getTime()) / 1000);
+  if (remaining <= 0) return false;
+  if (signedIn) {
     throw new EmailVerificationError(429, "Please wait before requesting another code.", remaining);
   }
+  return true;
 }
 
 async function requestEmailCode(value, token) {
@@ -99,7 +102,7 @@ async function requestEmailCode(value, token) {
   if (!account || account.email_verified === true || (!signedIn && account.isVerified === true)) return;
 
   const now = new Date();
-  checkCooldown(account.email_token_sent_at, now);
+  if (inCooldown(account.email_token_sent_at, now, signedIn)) return;
   const salt = randomBytes(16).toString("hex");
   let code;
   do {
@@ -119,8 +122,10 @@ async function requestEmailCode(value, token) {
   } });
 
   if (!write.matchedCount) {
-    const latest = await User.findOne(scope).select("+email_token_sent_at").lean();
-    checkCooldown(latest?.email_token_sent_at, new Date());
+    if (signedIn) {
+      const latest = await User.findOne(scope).select("+email_token_sent_at").lean();
+      inCooldown(latest?.email_token_sent_at, new Date(), true);
+    }
     return;
   }
   try {
@@ -128,7 +133,7 @@ async function requestEmailCode(value, token) {
   } catch {
     // Do not clear a newer code or remove the account-level send cooldown.
     await User.updateOne({ ...scope, email_token: challenge }, { $unset: clearChallenge });
-    throw new EmailVerificationError(503, "Unable to send the code. Please try again.");
+    if (signedIn) throw new EmailVerificationError(503, "Unable to send the code. Please try again.");
   }
 }
 
