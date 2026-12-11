@@ -1,36 +1,55 @@
 const { Supplier, StoreClaim, User } = require("../db/dbMongo/config/db_buildSchema");
 const { Item } = require("../model/item");
 const moment = require('moment');
-const { createUser } = require("./user");
-const { createUserEmail } = require("../utils/mailer/nodemailer");
 const { Comment } = require("../model/comment");
 
 
-const createStore = async (payload) => {
-  try {
-    const user = await User.findById(payload?.store_owner || payload?.store_admin)
-    if (payload?.store_owner) {
-      payload.store_admins = [payload?.store_owner]
-      user.user_type = ["customer", "supplier", "driver"]
+const listingFields = "store_name phone_number profile_picture background_picture total_rating average_rating currency supplier_address description email hours status";
+const managementFields = listingFields + " store_owner";
+const staffFields = "_id first_name last_name username profile_picture";
 
-    } else if (payload?.store_admin) {
-      user.user_type = ["customer", "supplier", "driver"]
-      user.sub_store_admin = true
-      payload.store_sub_admins = [payload.store_admin]
-    }
-    await user.save()
-    return await Supplier.create(payload);
-  } catch (error) {
-    console.log({ error });
+function publicStore(record) {
+  const { store_owner, ...listing } = record;
+  return { ...listing, has_owner: Boolean(store_owner) };
+}
+
+function storeError(status, message) {
+  return Object.assign(new Error(message), { status });
+}
+
+const createStore = async (payload) => {
+  if (!payload.store_owner) return Supplier.create(payload);
+
+  const session = await Supplier.startSession();
+  let created;
+  try {
+    await session.withTransaction(async () => {
+      const owner = await User.findOne({ _id: payload.store_owner, isVerified: true })
+        .select("user_type").session(session).lean();
+      if (!owner) throw storeError(403, "Verified account required.");
+      const roles = Array.isArray(owner.user_type) ? owner.user_type : typeof owner.user_type === "string" ? [owner.user_type] : [];
+      [created] = await Supplier.create([{ ...payload, store_admins: [owner._id] }], { session });
+      await User.updateOne({ _id: owner._id }, { $set: { user_type: [...new Set([...roles, "supplier"])] } }, { session });
+    });
+    return created;
+  } finally {
+    await session.endSession();
   }
 };
 
-const updateStore = async (filter, payload) => {
-  try {
-    return await Supplier.findOneAndUpdate(filter, payload, { new: true });
-  } catch (error) {
-    console.log({ error });
+const addressFields = ["phone_number", "username", "street", "city", "zip_code", "country", "lat", "lng", "place_id", "address", "state"];
+const updateStore = (filter, { supplier_address, currency, ...updates }) => {
+  // Older forms submit only the edited address field. Keep the rest of the
+  // address (including the store's map location) intact.
+  for (const field of addressFields) {
+    if (Object.hasOwn(supplier_address ?? {}, field)) updates["supplier_address." + field] = supplier_address[field];
   }
+  for (const field of ["name", "symbol"]) {
+    if (Object.hasOwn(currency ?? {}, field)) updates["currency." + field] = currency[field];
+  }
+  if (!Object.keys(updates).length) throw storeError(400, "Provide a store change.");
+  return Supplier.findOneAndUpdate(filter, { $set: updates },
+    { new: true, runValidators: true }).select(managementFields).lean();
 };
 
 const newStoreClaim = async (payload) => {
@@ -226,160 +245,93 @@ const allSupplier = async (page, query) => {
   }
 }
 
-const getAllStoresForUser = async (filter) => {
-  try {
-    const allProducts = await Supplier.find(filter)
-    return allProducts
-  } catch (error) {
-    console.log({ error });
-    throw {
-      error: error,
-      messsage: error.message || "Get all stores operation failed",
-      code: error.code || 500,
-    };
-  }
-};
+const getAllStoresForUser = filter => Supplier.find(filter).select(managementFields).lean();
 
-const removeUserFromStore = async (userId, storeId) => {
-  try {
-    const user = await User.findById(userId);
-    if (!user) throw new Error("User does not exist");
-    const store = await Supplier.findOne({
-      _id: storeId
-    })
-
-    const store_admins = store.store_sub_admins.map((ele) => ele?._id.toString());
-    console.log(store_admins)
-    if (store_admins.includes(userId)) {
-      let store_sub_admins = [...store_admins];
-      store_sub_admins.splice(store_admins.indexOf(userId), 1)
-      store.store_sub_admins = store_sub_admins;
-      return await store.save();
-    } else {
-      throw new Error("This user has aleady been removed from this store as a store sub admin")
-    }
-  } catch (e) {
-    console.log(e)
-  }
+async function updateStaff(scope, update) {
+  const store = await Supplier.findOneAndUpdate(scope, update, { new: true })
+    .select("_id store_sub_admins").lean();
+  if (!store) throw storeError(403, "Store owner access required.");
+  return store;
 }
 
-const addUserToStoreAdmin = async (user, storeId) => {
-  try {
-    let app_user = await User.findOne({
-      email: user.email
-    })
+const removeUserFromStore = (userId, scope) => updateStaff(scope, { $pull: { store_sub_admins: userId } });
 
-    if (!app_user) {
-      // const created_user = await
-      console.log(user)
-      const password = Math.floor(Math.random() * 10000000)
-      app_user = await createUser({
-        ...user, password, phone_number: user.number,
-        username: user.first_name
-      });
-      createUserEmail({
-        email: user.email,
-        password,
-        first_name: user.first_name,
-      })
-    }
-    const store = await Supplier.findOne({
-      _id: storeId
-    })
-
-    const store_admins = store.store_sub_admins.map((ele) => ele?._id.toString());
-    if (!store_admins.includes(app_user?._id.toString())) {
-      store.store_sub_admins.push(app_user);
-      return await store.save()
-    } else {
-      throw {
-        messsage: "User has already been added to the store as a sub-admin",
-      };
-    }
-
-
-  } catch (error) {
-    throw {
-      error: error,
-      messsage: error.message || "User has already been added to the store as a sub-admin",
-      code: error.code || 500,
-    };
-  }
-}
-
-
-const getStore = async (filter, req) => {
-  try {
-
-    const supplier = await Supplier.findOne(filter).populate(
-      "store_account_users store_sub_admins"
-    )
-    if (supplier) {
-      const items = await Item.find({ user: supplier.store_owner })
-      return {
-        supplier,
-        items
-      }
-    } else {
-      return {}
-    }
-
-    // "sugggested_meals_and_products store_account_users"
-
-  } catch (error) {
-    console.log({ error });
-    throw {
-      error: error,
-      messsage: error.message || "Get single store operation failed",
-      code: error.code || 500,
-    };
-  }
+const addUserToStoreAdmin = async (email, scope) => {
+  const user = await User.findOne({ email, isVerified: true }).select("_id").lean();
+  if (!user) throw storeError(422, "Ask the person to register and verify their account before assigning access.");
+  return updateStaff(scope, { $addToSet: { store_sub_admins: user._id } });
 };
 
-const getAllSupplier = async (filter, req) => {
-  try {
+const getStore = async (filter, { management = false, staff = false, includeItems = false } = {}) => {
+  const query = Supplier.findOne(filter).select(managementFields + (staff ? " store_sub_admins" : ""));
+  if (staff) query.populate({ path: "store_sub_admins", select: staffFields });
+  const record = await query.lean();
+  if (!record) return null;
+  const supplier = management ? { ...record, store_sub_admins: record.store_sub_admins ?? [] } :
+    publicStore(record);
+  if (!includeItems) return { supplier };
+  const items = record.store_owner
+    ? (await Item.find({ user: record.store_owner, "item_status.status": /^public$/i }).lean())
+        .filter(item => String(item.item_status?.at(-1)?.status).toLowerCase() === "public")
+    : [];
+  return { supplier, items };
+};
 
-    const supplier = await Supplier.find({
-      store_name: { $regex: filter, $options: "i" }
-    }).populate(
-      "store_account_users"
-    )
-    if (supplier) {
-      return {
-        supplier,
-      }
-    } else {
-      return {}
-    }
+const moderateStore = async (storeId, status) => {
+  const store = await Supplier.findOneAndUpdate({ _id: storeId }, { $set: { status } },
+    { new: true, runValidators: true }).select(managementFields).lean();
+  return store && { supplier: publicStore(store) };
+};
 
-    // "sugggested_meals_and_products store_account_users"
+function storeNameSearch(name) {
+  return { $regex: name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+}
 
-  } catch (error) {
-    console.log({ error });
-    throw {
-      error: error,
-      messsage: error.message || "Get single store operation failed",
-      code: error.code || 500,
-    };
+const listStoresForModeration = async (page, filters) => {
+  const query = {};
+  if (typeof filters.store_key === "string" && filters.store_key.trim()) {
+    query.store_name = storeNameSearch(filters.store_key.trim().slice(0, 120));
   }
+  const status = typeof filters.status === "string" ? filters.status.toUpperCase() : "";
+  if (["PUBLIC", "PENDING", "REJECTED", "DRAFT"].includes(status)) query.status = status;
+  const sort = {};
+  for (const [field, direction] of Object.entries({
+    store_name: filters.store_name, "supplier_address.country": filters.country, createdAt: filters.createdAt,
+  })) {
+    if (direction === "1" || direction === "-1") sort[field] = Number(direction);
+  }
+  sort._id = -1;
+  const pageSize = 10;
+  const [stores, count] = await Promise.all([
+    Supplier.find(query).select(managementFields).sort(sort).skip((page - 1) * pageSize).limit(pageSize).lean(),
+    Supplier.countDocuments(query),
+  ]);
+  return { products: stores.map(publicStore), count };
+};
+
+const getAllSupplier = async (name) => {
+  const stores = await Supplier.find({
+    status: "PUBLIC",
+    store_name: storeNameSearch(name),
+  }).select(managementFields).lean();
+  return { supplier: stores.map(publicStore) };
 };
 
 const getAllSupplierByAddress = async (filter, payload) => {
   try {
 
     const supplier = await Supplier.find({
+      status: "PUBLIC",
       "supplier_address.address": { $regex: filter, $options: "i" }
-    }).populate(
-      "store_account_users"
-    )
+    }).select("store_name supplier_address hours").lean();
     if (supplier) {
       const mappedResp = supplier?.map((element) => {
-        const { lat = '', lng = '', address } = element.supplier_address
+        const { lat = '', lng = '', address } = element.supplier_address ?? {};
         if (lat && lng) {
           const currentMoment = moment()
           const distance = calculateDistanceInMiles(lat, lng, payload.lat, payload.lng);
           const currentDay = currentMoment.format('dddd')?.toLowerCase();
-          const currentHourStr = element?.hours[currentDay];
+          const currentHourStr = element.hours?.[currentDay];
 
           const isOpened = moment(currentHourStr?.from, 'HH:mm:ss').isBefore(currentMoment);
           const isClosed = moment(currentHourStr?.to, 'HH:mm:ss').isBefore(currentMoment);
@@ -474,6 +426,8 @@ module.exports = {
   getAllStores,
   createStore,
   updateStore,
+  listStoresForModeration,
+  moderateStore,
   getStore,
   deleteStore,
   getAllSupplier,
