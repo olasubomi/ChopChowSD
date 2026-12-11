@@ -6,7 +6,8 @@ require("../model/item");
 const { CheckoutGroup } = require("../model/checkoutGroup");
 const { SupplierOrder, StoreCheckoutPolicy } = require("../model/supplierOrder");
 const { StoreInventoryV2: Inventory } = require("../model/storeInventoryV2");
-const { objectId, normalize, available, makeQuote, digest, reject, REGIONS } = require("./checkoutQuote");
+const { isCheckoutRegion } = require("../utils/checkoutRegion");
+const { objectId, normalize, available, makeQuote, digest, reject } = require("./checkoutQuote");
 const stripe = require("./stagingStripe");
 
 async function rows(items, session) {
@@ -18,13 +19,20 @@ async function rows(items, session) {
   return { offers, policies };
 }
 async function options(items, region) {
-  if (!Array.isArray(items) || !items.length || items.length > 100 || !REGIONS.includes(region)) reject(400, "Choose your basket and region.");
+  if (!Array.isArray(items) || !items.length || items.length > 100) reject(400, "Choose 1 to 100 basket items.");
+  if (region !== undefined && !isCheckoutRegion(region)) reject(400, "Choose a valid region.");
   const { offers, policies } = await rows(items.map(objectId));
   const byStore = new Map(policies.map(p => [String(p.store), p]));
-  return offers.filter(row => row.store && available(row, byStore.get(String(row.store._id)), region)).map(row => ({
-    item: String(row.item._id), store: String(row.store._id), store_name: row.store.store_name, item_name: row.item.item_name,
-    unit_price_cents: row.price_cents, currency: row.currency
-  }));
+  return offers.flatMap(row => {
+    const policy = byStore.get(String(row.store?._id));
+    if (!available(row, policy, region ?? policy?.region)) return [];
+    return [{
+      item: String(row.item._id), store: String(row.store._id), store_name: row.store.store_name, item_name: row.item.item_name,
+      unit_price_cents: row.price_cents, currency: row.currency, region: policy.region,
+      pickup_enabled: policy.pickup_enabled === true,
+      delivery_enabled: Array.isArray(policy.delivery_postcodes) && policy.delivery_postcodes.some(zip => typeof zip === "string" && /^\d{5}$/.test(zip))
+    }];
+  });
 }
 async function quote(request, session) {
   const { offers, policies } = await rows(request.items.map(line => line.item), session);

@@ -257,4 +257,52 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   });
   const historical = await db.collection("orders").insertOne({ total: 12, subtotal: 12, status: "PENDING" });
   assert.equal((await require("../model/order").Order.findById(historical.insertedId)).total, 12);
+  await t.test("checkout discovers configured regions and preserves exact supplier eligibility", async () => {
+    const [selected, other] = sample.items;
+    const items = [selected.item];
+    const region = "RALEIGH_NC";
+    const original = await StoreInventoryV2.findOne({ item: selected.item, store: selected.store }).lean();
+    await StoreInventoryV2.create({ ...original, _id: oid(), store: other.store, price_cents: 900 });
+    await StoreCheckoutPolicy.updateOne({ store: selected.store }, {
+      region, pickup_enabled: true, delivery_postcodes: ["27601"]
+    }, { runValidators: true });
+
+    const available = await post("checkout/options", { items }, undefined, false);
+    assert.equal(available.status, 200);
+    assert.deepEqual(available.data.map(offer => [offer.store, offer.region]).sort(),
+      [[selected.store, region], [other.store, sample.region]].sort());
+    assert.equal(available.data[0].pickup_enabled, true);
+    assert.equal(available.data[0].delivery_enabled, true);
+    assert.ok(available.data.every(offer => !Object.hasOwn(offer, "delivery_postcodes")));
+    assert.deepEqual((await post("checkout/options", { items, region })).data.map(row => row.store), [selected.store]);
+    assert.deepEqual((await post("checkout/options", { items, region: sample.region })).data.map(row => row.store), [other.store]);
+    assert.deepEqual((await post("checkout/options", { items, region: "NO_CONFIGURED_POLICY" })).data, []);
+    for (const invalidRegion of [null, "Raleigh, NC", "A".repeat(65)]) {
+      assert.equal((await post("checkout/options", { items, region: invalidRegion })).status, 400);
+    }
+
+    const basket = { region, method: "PICKUP", items: [selected] };
+    assert.equal((await post("checkout/quote", { ...basket, region: sample.region })).status, 409);
+    assert.equal((await post("checkout/quote", { ...basket, items: [selected, { ...selected, store: other.store }] })).status, 409);
+    assert.equal((await post("checkout/quote", { ...basket, method: "DELIVERY", address: "100 Fixture Avenue", postal_code: sample.postal_code })).status, 409);
+    assert.equal((await post("checkout/quote", { ...basket, method: "DELIVERY", address: "100 Fixture Avenue", postal_code: "27601" })).status, 200);
+    await StoreCheckoutPolicy.updateOne({ store: selected.store }, { pickup_enabled: false });
+    assert.equal((await post("checkout/quote", basket)).status, 409);
+    await StoreCheckoutPolicy.updateOne({ store: selected.store }, { pickup_enabled: true });
+
+    const quote = await post("checkout/quote", basket);
+    assert.equal(quote.status, 200);
+    assert.deepEqual(quote.data.suppliers.map(supplier => [supplier.store, supplier.fulfillment_region, supplier.total_cents]),
+      [[selected.store, region, 630]]);
+    const saved = await post("createOrder", { ...basket, quote_hash: quote.data.quote_hash }, "dynamic-region-checkout-key");
+    assert.equal(saved.status, 200);
+    const payment = { ...session, id: "cs_test_region", amount_total: quote.data.total_cents, client_reference_id: saved.data.id };
+    await service.pay(customer, saved.data.id, { createSession: async () => payment });
+    await service.settle(saved.data.id, { ...paid, id: payment.id, amount_total: payment.amount_total,
+      client_reference_id: payment.client_reference_id,
+      payment_intent: { id: "pi_test_region", status: "succeeded", currency: "usd", amount_received: payment.amount_total } });
+    const paidOrder = await SupplierOrder.findOne({ checkout: saved.data.id }).lean();
+    assert.equal(String(paidOrder.store), selected.store);
+    assert.equal(paidOrder.quote.fulfillment_region, region);
+  });
 });

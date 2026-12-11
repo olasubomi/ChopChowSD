@@ -1,5 +1,7 @@
 "use strict";
 
+const { isCheckoutRegion } = require("../utils/checkoutRegion");
+
 // Domain-only builder. Input MUST be a server-validated price/stock/delivery quote.
 // Never accept prices or store ownership from client cart payloads.
 const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
@@ -23,9 +25,8 @@ function buildSupplierOrders(quotedItems, options = {}) {
   }
   const currency = options.currency || "USD";
   if (!/^[A-Z]{3}$/.test(currency)) throw new TypeError("Invalid ISO currency");
-  const regions = new Set(["SAN_DIEGO_CA", "CHARLOTTE_NC", "DURHAM_NC"]);
   const region = options.region;
-  if (!regions.has(region)) throw new TypeError("Unsupported fulfillment region");
+  if (!isCheckoutRegion(region)) throw new TypeError("Invalid fulfillment region");
 
   const grouped = new Map();
   for (const item of quotedItems) {

@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Schema = mongoose.Schema;
 const { supplierQuoteSchema } = require("./supplierOrder");
+const { isCheckoutRegion } = require("../utils/checkoutRegion");
 
 // Purchase grouping is NOT a delivery/driver batch.
 // Currency amounts are stored in integer minor units, never floating-point dollars.
@@ -8,10 +9,7 @@ const checkoutGroupSchema = new Schema({
   customer: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   idempotency_key: { type: String, required: true, unique: true, immutable: true },
   currency: { type: String, required: true, uppercase: true, match: /^[A-Z]{3}$/ },
-  fulfillment_region: {
-    type: String, required: true,
-    enum: ["SAN_DIEGO_CA", "CHARLOTTE_NC", "DURHAM_NC"]
-  },
+  fulfillment_region: { type: String, required: true, validate: isCheckoutRegion },
   status: {
     type: String, required: true, default: "DRAFT",
     enum: ["DRAFT", "PAYMENT_PENDING", "PAYMENT_VERIFIED", "PAYMENT_FAILED", "REFUNDED", "CANCELLED"]
