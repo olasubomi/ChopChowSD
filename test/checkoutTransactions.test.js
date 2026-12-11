@@ -94,6 +94,55 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   }
   assert.deepEqual(await resume(session), sandboxLink);
   assert.deepEqual(await stock(), [99,99]); assert.equal(await SupplierOrder.countDocuments(), 0);
+  await t.test("only a staging checkout owner can read provider status without settling payment", async () => {
+    const stripe = require("../services/stagingStripe");
+    const originalRetrieve = stripe.retrieve;
+    const originalStagingMode = process.env.STAGING_MODE;
+    let reads = 0;
+    let remote = { ...session, status: "complete", payment_status: "paid",
+      payment_intent: { id: "pi_fixture", status: "succeeded", currency: "usd", amount_received: 1050 } };
+    stripe.retrieve = async reference => {
+      assert.equal(reference, session.id);
+      reads++;
+      return remote;
+    };
+    async function providerRequest(requestToken) {
+      const result = await fetch("http://127.0.0.1:" + server.address().port + "/api/order/checkout/" + id + "/provider-status", {
+        headers: requestToken ? { Authorization: "Bearer " + requestToken } : {}
+      });
+      assert.equal(result.headers.get("Cache-Control"), "no-store");
+      return { status: result.status, data: await result.json() };
+    }
+    try {
+      process.env.STAGING_MODE = "false";
+      assert.equal((await providerRequest(token)).status, 404);
+      process.env.STAGING_MODE = "true";
+      assert.equal((await providerRequest()).status, 401);
+      assert.equal((await providerRequest(otherToken)).status, 404);
+      assert.equal(reads, 0);
+      assert.deepEqual(await providerRequest(token), { status: 200, data: {
+        session_status: "complete", payment_status: "paid", intent_status: "succeeded", has_payment_error: false
+      } });
+      assert.equal((await service.owned(customer, id)).status, "PAYMENT_PENDING");
+      assert.equal(await SupplierOrder.countDocuments(), 0);
+      assert.deepEqual(await stock(), [99,99]);
+
+      remote = { ...session, payment_intent: { status: "requires_action", last_payment_error: { code: "fixture_error" } } };
+      assert.deepEqual((await providerRequest(token)).data, {
+        session_status: "open", payment_status: "unpaid", intent_status: "requires_action", has_payment_error: true
+      });
+      remote = { ...session, status: "invalid", payment_status: "invalid", payment_intent: { status: "invalid" } };
+      assert.deepEqual((await providerRequest(token)).data, {
+        session_status: null, payment_status: null, intent_status: null, has_payment_error: false
+      });
+      remote = { ...session, livemode: true };
+      assert.equal((await providerRequest(token)).status, 502);
+    } finally {
+      stripe.retrieve = originalRetrieve;
+      if (originalStagingMode === undefined) delete process.env.STAGING_MODE;
+      else process.env.STAGING_MODE = originalStagingMode;
+    }
+  });
   await service.settle(id, session);
   assert.equal((await service.owned(customer, id)).status, "PAYMENT_PENDING");
   const paid = { ...session, payment_status: "paid", status: "complete", payment_intent: { id: "pi_sample", status: "succeeded", currency: "usd", amount_received: 1050 } };

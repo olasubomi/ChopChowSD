@@ -41,6 +41,7 @@ router.post("/checkout/options", endpoint(req => service.options(req.body.items,
 router.post("/checkout/quote", endpoint(req => service.quote(service.normalize(req.body))));
 router.post("/createOrder", ...signedIn(async (req, id) => service.receipt(await service.save(id, req.body, req.get("Idempotency-Key")))));
 router.get("/checkout/:id", ...signedIn(async (req, id) => service.receipt(await service.refresh(await service.owned(id, req.params.id)))));
+router.get("/checkout/:id/provider-status", ...signedIn((req, id) => service.providerStatus(id, req.params.id)));
 router.post("/checkout/:id/payment", ...signedIn((req, id) => service.pay(id, req.params.id)));
 const supplierPrompt = "Sign in to manage your store's orders.";
 router.get("/supplier-orders", ...signedIn((req, id) => fulfillment.listOrders(id, req.query.before), supplierPrompt));
