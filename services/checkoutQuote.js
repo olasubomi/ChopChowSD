@@ -1,10 +1,10 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
+const { isCheckoutRegion } = require("../utils/checkoutRegion");
 const { isPurchasableInventory, isPurchasableItem, isPurchasableStore } = require("./inventoryAvailability");
 const { buildSupplierOrders } = require("./checkoutGrouping");
 
-const REGIONS = ["SAN_DIEGO_CA", "CHARLOTTE_NC", "DURHAM_NC"];
 class CheckoutError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -16,7 +16,7 @@ function objectId(value) {
 function digest(value) { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
 function normalize(body = {}) {
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > 100) reject(400, "Choose 1 to 100 basket lines.");
-  if (!REGIONS.includes(body.region) || !["PICKUP", "DELIVERY"].includes(body.method)) reject(400, "Choose a supported region and pickup or delivery.");
+  if (!isCheckoutRegion(body.region) || !["PICKUP", "DELIVERY"].includes(body.method)) reject(400, "Choose a valid region and pickup or delivery.");
   const fulfillment = { method: body.method, region: body.region, postal_code: "", address: "" };
   if (body.method === "DELIVERY") {
     if (typeof body.postal_code !== "string" || !/^\d{5}$/.test(body.postal_code) ||
@@ -46,7 +46,7 @@ function tax(amount, rate) {
 function available(offer, policy, region) {
   return Boolean(isPurchasableInventory(offer).ok &&
     isPurchasableItem(offer.item) && isPurchasableStore(offer.store) && offer.currency === "USD" &&
-    policy?.region === region && ["CHOP_CHOW","THIRD_PARTY"].includes(policy.owner_type) &&
+    isCheckoutRegion(policy?.region) && policy.region === region && ["CHOP_CHOW","THIRD_PARTY"].includes(policy.owner_type) &&
     money(offer.tax_bps) && offer.tax_bps <= 10000 && money(offer.unit_discount_cents ?? 0) &&
     (offer.unit_discount_cents || 0) <= offer.price_cents);
 }
@@ -93,4 +93,4 @@ function makeQuote(request, offers, policies) {
   const { items, ...fulfillment } = request;
   return { ...totals, currency: "USD", fulfillment, suppliers, quote_hash: digest({ request, suppliers }) };
 }
-module.exports = { CheckoutError, reject, objectId, normalize, available, makeQuote, digest, REGIONS };
+module.exports = { CheckoutError, reject, objectId, normalize, available, makeQuote, digest };

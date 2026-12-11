@@ -1,10 +1,10 @@
 "use strict";
 
 const mongoose = require("mongoose");
+const { isCheckoutRegion } = require("../utils/checkoutRegion");
 const { Schema } = mongoose;
 const id = { type: Schema.Types.ObjectId, required: true };
 const cents = { type: Number, required: true, min: 0, validate: Number.isSafeInteger };
-const regions = ["SAN_DIEGO_CA", "CHARLOTTE_NC", "DURHAM_NC"];
 
 const lineSchema = new Schema({
   inventory: { ...id, ref: "StoreInventoryV2" }, item: { ...id, ref: "Item" },
@@ -17,7 +17,7 @@ const lineSchema = new Schema({
 const supplierQuoteSchema = new Schema({
   store: { ...id, ref: "Supplier" }, store_name: { type: String, required: true },
   owner_type: { type: String, enum: ["CHOP_CHOW", "THIRD_PARTY"], required: true },
-  fulfillment_region: { type: String, enum: regions, required: true },
+  fulfillment_region: { type: String, validate: isCheckoutRegion, required: true },
   currency: { type: String, enum: ["USD"], required: true },
   line_items: { type: [lineSchema], required: true },
   subtotal_cents: cents, discount_cents: cents, tax_cents: cents, delivery_cents: cents, total_cents: cents
@@ -46,7 +46,7 @@ supplierOrderSchema.pre("validate", function (next) {
 });
 
 const policySchema = new Schema({
-  store: { ...id, ref: "Supplier", unique: true }, region: { type: String, enum: regions, required: true },
+  store: { ...id, ref: "Supplier", unique: true }, region: { type: String, validate: isCheckoutRegion, required: true },
   owner_type: { type: String, required: true, enum: ["CHOP_CHOW", "THIRD_PARTY"] },
   // Fulfillment access is assigned on the server-controlled checkout policy.
   order_managers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: undefined, select: false },
@@ -55,7 +55,7 @@ const policySchema = new Schema({
 }, { collection: "store_checkout_policies" });
 
 module.exports = {
-  supplierQuoteSchema, regions,
+  supplierQuoteSchema,
   SupplierOrder: mongoose.model("SupplierOrder", supplierOrderSchema),
   StoreCheckoutPolicy: mongoose.model("StoreCheckoutPolicy", policySchema)
 };
