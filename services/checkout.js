@@ -97,6 +97,7 @@ async function pay(customer, id, gateway = stripe) {
   const group = await owned(customer, id);
   if (group.status === "PAYMENT_PENDING") {
     const remote = await gateway.retrieve(group.payment_reference);
+    stripe.assertSession(group, remote);
     await settle(group._id, remote);
     if (remote.status === "open" && remote.payment_status === "unpaid") return hostedUrl(remote);
     return {};
@@ -109,6 +110,7 @@ async function pay(customer, id, gateway = stripe) {
   if (remote.status !== "open" || remote.payment_status !== "unpaid" || remote.expires_at * 1000 <= Date.now()) {
     reject(409, "The payment session expired. Start a new checkout.");
   }
+  const link = hostedUrl(remote);
   await transaction(async session => {
     const fresh = await CheckoutGroup.findById(group._id).session(session).lean();
     if (fresh.status === "PAYMENT_PENDING" && fresh.payment_reference === remote.id) return;
@@ -117,11 +119,14 @@ async function pay(customer, id, gateway = stripe) {
     await CheckoutGroup.updateOne({ _id: group._id }, { $set: { status: "PAYMENT_PENDING",
       payment_provider: "stripe", payment_reference: remote.id, expires_at: new Date(remote.expires_at * 1000) } }, { session });
   });
-  return hostedUrl(remote);
+  return link;
 }
 function hostedUrl(remote) {
-  if (typeof remote.url !== "string" || !remote.url.startsWith("https://checkout.stripe.com/")) reject(502, "The hosted payment link is unavailable.");
-  return { url: remote.url };
+  const url = typeof remote.url === "string" ? URL.parse(remote.url) : null;
+  if (url?.origin !== "https://checkout.stripe.com" || url.username || url.password) {
+    reject(502, "The hosted payment link is unavailable.");
+  }
+  return { url: remote.url, sandbox: true, amount_total: remote.amount_total, currency: remote.currency };
 }
 async function releaseStock(group, session) {
   for (const supplier of group.supplier_quotes) {

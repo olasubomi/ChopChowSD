@@ -61,8 +61,25 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     amount_total: 1050, currency: "usd", status: "open", payment_status: "unpaid", expires_at: Date.now()/1000 + 7200,
     url: "https://checkout.stripe.com/sample" };
   const gateway = { createSession: async () => session, retrieve: async () => session };
-  await Promise.all([service.pay(customer, id, gateway), service.pay(customer, id, gateway)]);
   const stock = async () => (await StoreInventoryV2.find().sort("item").lean()).map(o => o.quantity_in_stock);
+  const invalidSessionChanges = [
+    { livemode: true }, { id: "cs_live_sample1" }, { amount_total: 1049 }, { currency: "cad" },
+    { url: "https://checkout.stripe.com.example.test/sample" }, { url: "https://name@checkout.stripe.com/sample" },
+    { url: "http://checkout.stripe.com/sample" }
+  ];
+  for (const changes of invalidSessionChanges) {
+    await assert.rejects(service.pay(customer, id, { createSession: async () => ({ ...session, ...changes }) }), { status: 502 });
+  }
+  assert.equal((await service.owned(customer, id)).status, "DRAFT");
+  assert.deepEqual(await stock(), [100,100]);
+
+  const sandboxLink = { url: session.url, sandbox: true, amount_total: 1050, currency: "usd" };
+  assert.deepEqual(await Promise.all([service.pay(customer, id, gateway), service.pay(customer, id, gateway)]), [sandboxLink, sandboxLink]);
+  const resume = remote => service.pay(customer, id, { retrieve: async () => remote });
+  for (const changes of [...invalidSessionChanges, { id: "cs_test_wrong1" }]) {
+    await assert.rejects(resume({ ...session, ...changes }), { status: 502 });
+  }
+  assert.deepEqual(await resume(session), sandboxLink);
   assert.deepEqual(await stock(), [99,99]); assert.equal(await SupplierOrder.countDocuments(), 0);
   await service.settle(id, session);
   assert.equal((await service.owned(customer, id)).status, "PAYMENT_PENDING");
@@ -74,6 +91,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   await Promise.all([service.settle(id, paid), service.settle(id, paid)]);
   const receipt = await service.receipt(await service.owned(customer, id));
   assert.equal(receipt.status, "PAYMENT_VERIFIED"); assert.equal(receipt.orders.length, 2);
+  assert.deepEqual(await resume(session), {});
   assert.equal(new Set(receipt.orders.map(order => order.store)).size, 2);
   assert.deepEqual(await stock(), [99,99]);
   const expiredId = (await post("createOrder", body, "test-idempotency-key-expiry")).data.id;
