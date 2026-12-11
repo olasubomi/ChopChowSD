@@ -86,8 +86,13 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   await t.test("two store managers fulfill their own paid orders independently", async () => {
     const pantry = new mongoose.Types.ObjectId();
     const produce = new mongoose.Types.ObjectId();
-    await db.collection("users").insertMany([{ _id: pantry, isVerified: true }, { _id: produce, isVerified: true }]);
-    await StoreCheckoutPolicy.updateOne({ store: sample.items[0].store }, { $addToSet: { order_managers: pantry } });
+    const unverified = new mongoose.Types.ObjectId();
+    await db.collection("users").insertMany([
+      { _id: pantry, isVerified: true }, { _id: produce, isVerified: true }, { _id: unverified, isVerified: false }
+    ]);
+    await StoreCheckoutPolicy.updateOne({ store: sample.items[0].store }, {
+      $addToSet: { order_managers: { $each: [pantry, unverified] } }
+    });
     await StoreCheckoutPolicy.updateOne({ store: sample.items[1].store }, { $addToSet: { order_managers: produce } });
     const sign = actor => require("jsonwebtoken").sign({ id: String(actor) }, process.env.SECRET);
     async function request(actor, route, status) {
@@ -112,23 +117,49 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.deepEqual(pantryList.body.orders[0].items, [{ name: "Test rice", quantity: 1 }]);
     assert.equal((await request(pantry, list + "/" + plantains, "ACCEPTED")).code, 404);
     assert.equal((await request(pantry, list + "/" + rice, "READY")).code, 409);
+    assert.equal((await request(pantry, list + "/" + rice, "FULFILLED")).code, 409);
     for (const target of ["ACCEPTED", "READY"]) {
       const repeated = await Promise.all([request(pantry, list + "/" + rice, target), request(pantry, list + "/" + rice, target)]);
       assert.ok(repeated.every(r => r.code === 200 && r.body.status === target));
     }
     assert.equal((await request(pantry, list + "/" + rice, "ACCEPTED")).body.status, "READY");
+    assert.equal((await request(unverified, list + "/" + rice, "FULFILLED")).code, 403);
+    assert.equal((await request(produce, list + "/" + rice, "FULFILLED")).code, 404);
+    // Exercise the persisted fulfillment mode with disposable delivery and legacy shapes.
+    const checkoutFilter = { _id: oid(id) };
+    await CheckoutGroup.collection.updateOne(checkoutFilter, { $set: { "fulfillment.method": "DELIVERY" } });
+    assert.equal((await request(pantry, list + "/" + rice, "FULFILLED")).code, 409);
+    await CheckoutGroup.collection.updateOne(checkoutFilter, { $unset: { "fulfillment.method": 1 } });
+    assert.equal((await request(pantry, list + "/" + rice, "FULFILLED")).code, 409);
+    await CheckoutGroup.collection.updateOne(checkoutFilter, { $set: { "fulfillment.method": "PICKUP" } });
+    const completed = await Promise.all([
+      request(pantry, list + "/" + rice, "FULFILLED"), request(pantry, list + "/" + rice, "FULFILLED")
+    ]);
+    for (const result of completed) {
+      assert.deepEqual(result, { code: 200, body: { id: rice, status: "FULFILLED" } });
+    }
+    assert.equal((await request(pantry, list + "/" + rice, "READY")).body.status, "FULFILLED");
+    assert.equal((await request(pantry, list + "/" + rice, "ACCEPTED")).body.status, "FULFILLED");
     const audit = (await SupplierOrder.findById(rice).lean()).status_history;
-    assert.deepEqual(audit.map(e => [e.status, String(e.changed_by)]), [["ACCEPTED", String(pantry)], ["READY", String(pantry)]]);
+    assert.deepEqual(audit.map(e => [e.status, String(e.changed_by)]),
+      ["ACCEPTED", "READY", "FULFILLED"].map(status => [status, String(pantry)]));
+    assert.ok(audit.every(event => event.changed_at instanceof Date));
     const customerReceipt = await request(customer, "checkout/" + id);
     assert.equal(customerReceipt.code, 200);
+    assert.equal(customerReceipt.body.status, "PAYMENT_VERIFIED");
     assert.deepEqual(Object.fromEntries(customerReceipt.body.orders.map(o => [o.id, o.status])), {
-      [rice]: "READY", [plantains]: "AWAITING_ACCEPTANCE"
+      [rice]: "FULFILLED", [plantains]: "AWAITING_ACCEPTANCE"
     });
     assert.equal((await request(produce, list)).body.orders[0].status, "AWAITING_ACCEPTANCE");
+    for (const target of ["ACCEPTED", "READY"]) {
+      assert.equal((await request(produce, list + "/" + plantains, target)).body.status, target);
+    }
     await service.settle(id, { ...paid, payment_intent: { ...paid.payment_intent, latest_charge: { refunded: true } } });
-    assert.equal((await SupplierOrder.findById(rice)).status, "REFUNDED");
+    assert.equal((await SupplierOrder.findById(rice)).status, "FULFILLED");
+    assert.equal((await SupplierOrder.findById(plantains)).status, "REFUNDED");
+    assert.equal((await request(customer, "checkout/" + id)).body.status, "REFUNDED");
     assert.deepEqual((await request(pantry, list)).body.orders, []);
-    assert.equal((await request(pantry, list + "/" + rice, "READY")).code, 409);
+    assert.equal((await request(pantry, list + "/" + rice, "FULFILLED")).code, 409);
   });
   await t.test("managers publish independent store offers and stale edits cannot overwrite reserved stock", async () => {
     const firstManager = new mongoose.Types.ObjectId();
