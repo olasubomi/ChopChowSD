@@ -1,0 +1,36 @@
+name: Item lifecycle tests
+on:
+  pull_request:
+    paths:
+      - 'model/item.js'
+      - 'model/itemContent.js'
+      - 'utils/itemLifecycle.js'
+      - 'utils/authentication/itemAccess.js'
+      - 'routes/item.js'
+      - 'controllers/ItemController/item.controller.js'
+      - 'repository/item.js'
+      - 'services/itemServices.js'
+      - 'tests/itemLifecycle.test.js'
+      - '.github/workflows/item-lifecycle-tests.yml'
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test tests/itemLifecycle.test.js
+      - run: |
+          node --check model/item.js
+          node --check model/itemContent.js
+          node --check routes/item.js
+          node --check controllers/ItemController/item.controller.js
+          node --check repository/item.js
+          node --check services/itemServices.js
+          node --check utils/authentication/itemAccess.js

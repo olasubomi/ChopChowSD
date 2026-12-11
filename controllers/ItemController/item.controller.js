@@ -1,11 +1,32 @@
 const { Response } = require("http-status-codez");
 const ItemService = require("../../services/itemServices");
+const { isCatalogAdmin, itemReadScope, ITEM_STATUSES } = require("../../utils/itemLifecycle");
+
+function detailScope(actor) {
+  if (isCatalogAdmin(actor)) return {};
+  return actor ? { $or: [{ "item_status.0.status": "Public" }, { user: actor._id }] }
+    : { "item_status.0.status": "Public" };
+}
+
+function listFilters(req) {
+  const query = {};
+  for (const key of ["user", "name", "type", "status", "limit", "createdAt", "average_rating", "item_name", "item_price", "startsWith", "withPaginate"]) {
+    if (typeof req.query[key] === "string") query[key] = req.query[key];
+  }
+  const scope = itemReadScope(req.itemActor, query.user);
+  if (scope["item_status.0.status"]) query.status = "Public";
+  if (query.status && query.status !== "all" && !ITEM_STATUSES.includes(query.status)) query.status = "Public";
+  return query;
+}
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
 
 module.exports = {
   createItem: async (req, res) => {
     try {
-      const item = await ItemService.createItem(req.body, req.files, res, req.query);
+      req.body.user = String(req.itemActor._id);
+      const item = await ItemService.createItem(req.body, req.files, res, { ...req.query, editFilter: req.itemEditFilter });
+      if (res.headersSent) return;
+      if (!item) return res.status(409).json({ message: "Item could not be saved" });
       if (item) {
         res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(item));
       } else {
@@ -13,7 +34,7 @@ module.exports = {
       }
     } catch (error) {
       return res
-        .status(error.code || Response.HTTP_INTERNAL_SERVER_ERROR)
+        .status(error?.code || Response.HTTP_INTERNAL_SERVER_ERROR)
         .json(new ErrorResponse(error));
     }
   },
@@ -52,7 +73,7 @@ module.exports = {
     try {
       const items = await ItemService.getAllItems(
         req.params.page,
-        req.query || {});
+        listFilters(req));
       if (items) {
         res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(items));
       } else {
@@ -68,7 +89,7 @@ module.exports = {
   getOneUserItem: async (req, res) => {
     try {
       const items = await ItemService.getItemForOneUser(
-        req.params.userId);
+        req.params.userId, itemReadScope(req.itemActor, req.params.userId));
       if (items) {
         res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(items));
       } else {
@@ -85,7 +106,8 @@ module.exports = {
     try {
       const storeItems = await ItemService.getAllStoreItems(
         {
-          store_available: req.query.storeId,
+          store_available: req.params.storeId,
+          "item_status.0.status": "Public",
         },
         res
       );
@@ -124,14 +146,16 @@ module.exports = {
   getUserItems: async (req, res) => {
     try {
       let query = {
-        user: req.query.userId,
+        user: typeof req.query.userId === 'string' ? req.query.userId : null,
         type: req.query.type || '',
         page: req.params.page,
         limit: req.query.limit || {},
+        filterBy: itemReadScope(req.itemActor, req.query.userId),
 
       }
       if (req.query.item_name) {
         query.filterBy = {
+          ...query.filterBy,
           item_name: { $regex: req.query.item_name, $options: "i" },
 
         }
@@ -154,7 +178,8 @@ module.exports = {
     try {
       const categoryItems = await ItemService.getAllCategoryItems(
         {
-          item_categories: req.query.categoryId,
+          item_categories: req.params.categoryId,
+          "item_status.0.status": "Public",
         },
         res
       );
@@ -176,7 +201,8 @@ module.exports = {
       const categoryItems = await ItemService.getOneItem(
         {
           item_name: req.params.name,
-          ...req.query
+          ...(typeof req.query._id === 'string' ? { _id: req.query._id } : {}),
+          ...detailScope(req.itemActor)
         },
         res
       );
@@ -197,6 +223,7 @@ module.exports = {
       const categoryItems = await ItemService.getOneItem(
         {
           _id: req.params.id,
+          ...detailScope(req.itemActor),
         },
         res
       );
@@ -247,14 +274,14 @@ module.exports = {
 
   deleteItem: async (req, res) => {
     try {
-      const body = { itemId: req.params.itemId }
+      const body = { itemId: req.params.itemId, scope: req.itemDeleteScope }
       const itemDelete = await ItemService.deleteItem(body, res);
-      if (itemDelete) {
+      if (itemDelete?.deletedCount === 1) {
         res
           .status(Response.HTTP_ACCEPTED)
           .json(new SuccessResponse("Item deleted Successfully!"));
       } else {
-        throw itemDelete;
+        return res.status(404).json({ message: 'Item not found or deletion not permitted' });
       }
     } catch (error) {
       console.log(error);

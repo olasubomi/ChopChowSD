@@ -276,7 +276,9 @@ class ItemService {
 
 
         if (query?.action == 'update') {
-          return await updateItem({ _id: query?._id }, payload)
+          if (!query.editFilter?._id || !query.editFilter?.user) throw new Error('Missing authorized edit scope');
+          delete payload.item_status;
+          return await updateItem(query.editFilter, payload)
         } else {
           return await createItem(payload);
         }
@@ -455,7 +457,9 @@ class ItemService {
         console.log(payload, files, 'payoload')
         console.log(query, 'query?.action')
         if (query?.action === 'update') {
-          return await updateItem({ _id: query?._id }, payload)
+          if (!query.editFilter?._id || !query.editFilter?.user) throw new Error('Missing authorized edit scope');
+          delete payload.item_status;
+          return await updateItem(query.editFilter, payload)
         } else {
           return await createItem(payload);
         }
@@ -699,10 +703,10 @@ class ItemService {
     }
   }
 
-  static async getItemForOneUser(userId, res) {
+  static async getItemForOneUser(userId, scope) {
     console.log(userId, 'userid')
     try {
-      return await getItemsForAUser(userId)
+      return await getItemsForAUser(userId, scope)
     } catch (error) {
       console.log(error)
     }
@@ -743,10 +747,6 @@ class ItemService {
   static async deleteItem(payload, res) {
     try {
       console.log('payloader', payload)
-      const checkItem = await confirmItem(payload.itemId);
-      if (!checkItem)
-        return res.send({ status: 400, message: "This Item does not exist!" });
-
       return await deleteItem(payload);
     } catch (error) {
       console.log(error);
