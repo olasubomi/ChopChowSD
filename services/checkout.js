@@ -48,6 +48,7 @@ async function save(customer, body, rawKey) {
   const idempotency_key = digest([customer, rawKey]), request_hash = digest([request, body.quote_hash]);
   const existing = () => CheckoutGroup.findOne({ customer, idempotency_key }).lean();
   let group = await existing();
+  if (!group && body.resume_only === true) reject(404, "Checkout could not be found.");
   if (!group) {
     const { suppliers, fulfillment, quote_hash, ...amounts } = await quote(request);
     if (quote_hash !== body.quote_hash) reject(409, "The supplier quote changed. Review the updated price before continuing.");

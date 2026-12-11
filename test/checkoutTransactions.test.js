@@ -27,9 +27,9 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     .use("/api/cart", require("../routes/cart")).use("/api/stores", require("../routes/store"));
   const server = await new Promise(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const post = async (path, data, key, authenticated = true) => {
+  const post = async (path, data, key, requestToken = token) => {
     const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/order/" + path, {
-      method: "POST", headers: { "Content-Type": "application/json", ...(authenticated ? { Authorization: "Bearer " + token } : {}),
+      method: "POST", headers: { "Content-Type": "application/json", ...(requestToken ? { Authorization: "Bearer " + requestToken } : {}),
         ...(key ? { "Idempotency-Key": key } : {}) }, body: JSON.stringify(data)
     });
     return { status: response.status, data: await response.json() };
@@ -57,6 +57,19 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   assert.equal(await CheckoutGroup.countDocuments(), 1); assert.equal(await SupplierOrder.countDocuments(), 0);
   assert.equal((await post("createOrder", { ...body, items: [sample.items[0]] }, key)).status, 409);
   const id = first.data.id;
+  const resumeOnly = { ...body, resume_only: true };
+  const resumed = await post("createOrder", resumeOnly, key);
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.data.id, id);
+  assert.equal((await post("createOrder", resumeOnly)).status, 400);
+  assert.equal((await post("createOrder", { ...resumeOnly, items: [sample.items[0]] }, key)).status, 409);
+  assert.equal((await post("createOrder", resumeOnly, "test-idempotency-key-unknown")).status, 404);
+  assert.equal((await post("createOrder", { ...resumeOnly, region: "NO_CONFIGURED_POLICY" }, "test-idempotency-key-unknown")).status, 404);
+  const otherCustomer = oid();
+  await db.collection("users").insertOne({ _id: otherCustomer, isVerified: true });
+  const otherToken = require("jsonwebtoken").sign({ id: String(otherCustomer) }, process.env.SECRET);
+  assert.equal((await post("createOrder", resumeOnly, key, otherToken)).status, 404);
+  assert.equal(await CheckoutGroup.countDocuments(), 1);
   const session = { id: "cs_test_sample1", mode: "payment", object: "checkout.session", livemode: false, client_reference_id: id,
     amount_total: 1050, currency: "usd", status: "open", payment_status: "unpaid", expires_at: Date.now()/1000 + 7200,
     url: "https://checkout.stripe.com/sample" };
