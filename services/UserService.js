@@ -15,11 +15,10 @@ const { signUpSchema, resetPasswordSchema } = require("../utils/validators");
 const { requestNumber, } = require("../utils/authentication/vonage/requestNumber");
 const { verifyNumber, } = require("../utils/authentication/vonage/verifyNumber");
 const { cancelNumberVerification, } = require("../utils/authentication/vonage/cancelNumberVerification");
-const { forgotPasswordEmail, signUpEmail, passwordResetEmail, sendNewLetterSubscriptionEmail, sendUserNewsLetterSubscription } = require("../utils/mailer/nodemailer");
+const { forgotPasswordEmail, passwordResetEmail, sendNewLetterSubscriptionEmail, sendUserNewsLetterSubscription } = require("../utils/mailer/nodemailer");
 const { generateRefreshTokens } = require("../repository/user");
 const { User, notifications, blog } = require("../db/dbMongo/config/db_buildSchema");
 // const { nofication } = require("../controllers/UserController/userController");
-const bcrypt = require('bcryptjs');
 const { newsLetterSchema } = require("../utils/validators/userInputValidator");
 require('dotenv').config();
 
@@ -52,15 +51,6 @@ class UserService {
         ...payload,
         newsletter_subscription: payload?.isSubscribed
       });
-      const generatedToken = await generateAccessTokens({
-        id: newUser._id,
-        username: newUser.username,
-        email: newUser.email,
-      });
-
-      // if (!Object.is(payload?.email_notifications, false)) {
-      //   await signUpEmail(generatedToken, newUser);
-      // }
       if (payload?.isSubscribed) {
         const blogs = await blog.find().sort({ createdAt: -1 }).limit(3).populate("author")
         await sendNewLetterSubscriptionEmail({
@@ -384,71 +374,6 @@ class UserService {
     }
   }
 
-  static async emailVerification(payload) {
-    try {
-      const mess = "";
-      console.log("verifyemailservice", payload)
-      const validUser = await findUser({ _id: payload.userid });
-      console.log("verifyemailservice", validUser)
-      const validToken = validUser.tokens.emailValidationToken;
-
-      const compareToken = bcrypt.compare(payload.token, validToken)
-      console.log("verifyemailservicecomparetoken", compareToken)
-      if (compareToken) {
-        if (validUser._id) {
-          if (!validUser.is_verified) {
-            const { expiresAt } = validUser
-            if (expiresAt < Date.now() || validToken) {
-              updateUser({ _id: validUser._id }, { is_verified: true })
-
-            } else {
-              mess = "Link has expired, please signup again";
-              await deleteUser({ _id: validUser._id })
-              throw {
-                message: mess
-              }
-
-            }
-          } else {
-            throw {
-              message: "User has been verified. Please Login"
-            };
-          }
-        } else {
-          await deleteUser({ _id: validUser._id })
-          throw {
-            message: "User Account record doesn't exist "
-          };
-        }
-
-      } else {
-        await deleteUser({ _id: validUser._id })
-        throw {
-
-          message: "Invalid access token, Sign up"
-        };
-      }
-
-      const confirmedUser = await findUser({ _id: validUser._id });
-      console.log("verify confirmedUser", confirmedUser)
-      const generatedToken = await generateAccessTokens({
-        id: confirmedUser._id,
-        username: confirmedUser.username,
-        email: confirmedUser.email,
-      });
-
-
-      return {
-        user: confirmedUser,
-        token: generatedToken,
-        message: confirmedUser.is_verified ? "User sucessfully registered" : "Verification link sent",
-      };
-    } catch (error) {
-      console.log("caught");
-      throw error;
-    }
-  }
-
   static async requestNumber(req, res) {
     try {
       // confirm request edge cases,
@@ -508,79 +433,6 @@ class UserService {
     }
   }
 
-  static async sendEmailOTP(email) {
-    try {
-      // confirm verification edge cases,
-      const otp = Math.floor(Math.random() * (999999 - 100000 + 1)) + 100000;
-      const user = await findUser({ email });
-
-      const email_token = await bcrypt.hash(otp.toString(), 10)
-      if (!user) throw { message: "User not found" };
-      await updateUser(
-        { _id: user.id },
-        {
-          email_token,
-        }
-      );
-
-
-      console.log('req.body.email', otp.toString(), email)
-
-      await signUpEmail(otp.toString(), user);
-      return;
-    } catch (e) {
-      throw e;
-    }
-  }
-  static async verifyEmailOTP(email, otp) {
-    try {
-      // confirm verification edge cases, 
-      const user = await findUser({ email });
-
-      if (!user) throw { message: "User not found" };
-
-      const compareToken = await bcrypt.compare(otp, user.email_token)
-      console.log('compareToken', compareToken)
-      if (compareToken) {
-        await updateUser(
-          { _id: user.id },
-          {
-            $set: {
-              email_verified: true,
-              isVerified: true
-            }
-
-
-
-          }
-        );
-        const generatedToken = await generateAccessTokens({
-          id: user._id,
-          username: user.username,
-          email: user.email,
-        });
-
-        const generatedRefreshToken = await generateRefreshTokens({
-          id: user._id,
-          username: user.username,
-          email: user.email,
-        });
-        return {
-          success: true,
-          message: "Authentication successful!",
-          token: generatedToken,
-          refreshToken: generatedRefreshToken,
-          user: user,
-        };
-      }
-      throw { message: "Incorrect OTP" };
-
-    } catch (e) {
-      throw e
-    }
-  }
-
-
   static async cancelNumberVerification(req, res) {
     try {
       // confirm cancellation edge cases,
@@ -591,34 +443,7 @@ class UserService {
   }
 
 
-  static async confirmAccount(payload) {
-    try {
-      console.log("confirmAccount", payload)
-      const user = await findUser({ email: payload.email });
-      console.log("confirmAccount", user)
-      if (user && user.isVerified) {
-        console.log(user.isVerified)
-        return {
-          user: user,
-          message: "user has been verified successfully"
-        }
-      } else {
-        return {
-          message: "user not verified"
-        }
-      }
-
-
-    } catch (e) {
-      console.log('Failed to cancel phone verification', e)
-    }
-  }
-
-
 }
-
-
-
 
 module.exports = UserService;
 

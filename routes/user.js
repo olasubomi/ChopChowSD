@@ -46,6 +46,7 @@ router.post("/inviteuser", UserController.inviteUser);
 router.post("/notifyuser/", UserController.addNotification);
 router.get("/verifyToken/", verifyAuthentication, UserController.verifyToken);
 router.get("/verifyEmail", UserController.verifyEmail);
+router.post("/verifyEmail", UserController.verifyEmail);
 router.post("/requestnumber", UserController.requestNumber);
 router.post("/verifynumber", UserController.verifyNumber);
 router.post("/sendemailotp", UserController.sendEmailOTP);

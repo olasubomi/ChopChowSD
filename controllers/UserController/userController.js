@@ -2,6 +2,24 @@ const UserService = require("../../services/UserService");
 const { profileUpdate } = require("../../utils/profileFields");
 const { Response } = require("http-status-codez");
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
+const { EmailVerificationError, requestEmailCode, verifyEmailCode, confirmationStatus } = require("../../services/accountEmailVerification");
+
+function authHeader(req) {
+  return req.get("x-access-token") || req.get("authorization");
+}
+
+function emailVerificationFailure(res, error) {
+  if (!(error instanceof EmailVerificationError)) {
+    console.error("Email verification failed");
+    return res.status(503).json({ success: false, message: "Email verification is temporarily unavailable." });
+  }
+  if (error.retryAfter) {
+    res.set("Retry-After", String(error.retryAfter));
+    res.set("Access-Control-Expose-Headers", "Retry-After");
+  }
+  return res.status(error.status).json({ success: false, message: error.message });
+}
+
 
 
 module.exports = {
@@ -311,50 +329,31 @@ module.exports = {
   updateGrocerySuggestionsList: async (req, res) => {
     return res.status(200);
   },
-  //Email Verification
-  verifyEmail: async (req, res) => {
-    try {
-      const user = await UserService.emailVerification(req.body);
-      if (user) {
-        return res
-          .status(Response.HTTP_ACCEPTED)
-          .json(new SuccessResponse(user).recordCreated());
-      } else {
-
-        throw user;
-      }
-    } catch (error) {
-      console.log(error);
-      return res
-        .status(Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
-    }
+  verifyEmail: (req, res) => {
+    res.set("Cache-Control", "no-store");
+    return res.status(410).json({ success: false, message: "This verification link is no longer supported. Request an email verification code." });
   },
 
-  //
   sendEmailOTP: async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
-      await UserService.sendEmailOTP(req.body.email);
-      return res.status(200);
+      await requestEmailCode(req.body?.email, authHeader(req));
+      return res.status(200).json({ success: true, message: "If the address needs verification, a code will be sent." });
     } catch (error) {
-      return res
-        .status(Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return emailVerificationFailure(res, error);
     }
   },
+
   verifyEmailOTP: async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
-      console.log("verify email line 320", req.body.email)
-      const result = await UserService.verifyEmailOTP(req.body.email, req.body.otp)
-      return res
-        .status(Response.HTTP_ACCEPTED)
-        .json(new SuccessResponse(result));
+      const result = await verifyEmailCode(req.body?.email, req.body?.otp, authHeader(req));
+      return res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(result));
     } catch (error) {
-      return res
-        .status(Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return emailVerificationFailure(res, error);
     }
   },
+
   requestNumber: async (req, res) => {
     try {
       await UserService.requestNumber(req, res);
@@ -405,19 +404,13 @@ module.exports = {
   },
 
 
-  //Confirm User Account
   confirmAccount: async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
-      console.log("verify req body", req.body)
-      return await UserService.confirmAccount(req.body);
+      const result = await confirmationStatus(req.body?.email, authHeader(req));
+      return res.status(Response.HTTP_ACCEPTED).json(new SuccessResponse(result));
     } catch (error) {
-      console.log(error);
-      return res
-        .status(Response.HTTP_INTERNAL_SERVER_ERROR)
-        .json(new ErrorResponse(error));
+      return emailVerificationFailure(res, error);
     }
   }
-
-
-
 };

@@ -38,7 +38,7 @@ jobs:
             sleep 1
           done
           exit 1
-      - name: Verify checkout and store authorization
+      - name: Verify checkout, store authorization, and account email verification
         env:
           CHECKOUT_TEST_MONGO_URI: mongodb://127.0.0.1:27017/checkout_ci?replicaSet=rs0
-        run: node --test test/checkoutGrouping.test.js test/checkoutQuote.test.js test/checkoutTransactions.test.js test/storeAuthorization.test.js
+        run: node --test test/*.test.js

@@ -228,7 +228,11 @@ const allSupplier = async (page, query) => {
           from: "users",
           localField: "_id",
           foreignField: "_id",
-          as: "user"
+          as: "user",
+          pipeline: [{ $project: {
+            password: 0, token: 0, tokens: 0, email_token: 0,
+            email_token_expires_at: 0, email_token_attempts: 0, email_token_sent_at: 0
+          } }]
         }
       },
       { $unwind: "$user" },
