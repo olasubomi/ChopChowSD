@@ -30,7 +30,7 @@ module.exports = {
       if (error.code === 401) {
         return res.status(401).json({ success: false, message: "Invalid email or password" });
       }
-      console.error("Sign-in failed:", error?.message);
+      console.error("Sign-in failed");
       return res.status(500).json({ success: false, message: "Sign-in temporarily unavailable" });
     }
   },
@@ -94,7 +94,6 @@ module.exports = {
 
   refreshToken: async (req, res) => {
     try {
-      console.log(req.decoded, 'decodedd');
       const authenticateUser = await UserService.refreshToken(req);
       if (authenticateUser) {
         res
@@ -104,7 +103,6 @@ module.exports = {
         throw authenticateUser;
       }
     } catch (error) {
-      console.log({ error });
       return res
         .status(Response.HTTP_INTERNAL_SERVER_ERROR)
         .json(new ErrorResponse(error));

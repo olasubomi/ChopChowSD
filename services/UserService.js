@@ -126,7 +126,6 @@ class UserService {
   static async refreshToken(req) {
     try {
       const user = req.user;
-      console.log(user, 'userrrrr=rr=')
       const generatedToken = await generateAccessTokens({
         id: user.id,
         username: user.username,
@@ -145,8 +144,8 @@ class UserService {
         token: generatedToken,
         refreshToken: generatedRefreshToken,
       };
-    } catch (e) {
-      console.log('Refresh token error', e)
+    } catch {
+      console.error("Refresh token failed");
     }
   }
 
