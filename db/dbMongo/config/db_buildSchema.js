@@ -61,10 +61,10 @@ const userSchema = new Schema(
       default: false,
       required: true,
     },
-    email_token: {
-
-      type: String,
-    },
+    email_token: { type: String, select: false },
+    email_token_expires_at: { type: Date, select: false },
+    email_token_attempts: { type: Number, select: false },
+    email_token_sent_at: { type: Date, select: false },
 
     food_preferences: [
       {
@@ -232,15 +232,10 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
-userSchema.methods.generateAccessTokens = async function (payload) {
-  let user = this;
-  const accessToken = await sign(payload, process.env.SECRET, {
+userSchema.methods.generateAccessTokens = function (payload) {
+  return sign(payload, process.env.SECRET, {
     expiresIn: "2h",
   });
-  user.tokens.emailValidationToken = accessToken;
-
-  await user.save();
-  return accessToken;
 };
 
 
@@ -279,7 +274,12 @@ userSchema.methods.hashPassword = async function (password) {
 userSchema.set("toJSON", {
   transform: function (doc, ret, opt) {
     delete ret["token"];
+    delete ret["tokens"];
     delete ret["password"];
+    delete ret["email_token"];
+    delete ret["email_token_expires_at"];
+    delete ret["email_token_attempts"];
+    delete ret["email_token_sent_at"];
     return ret;
   },
 });
