@@ -9,6 +9,10 @@ const { StoreInventoryV2: Inventory } = require("../model/storeInventoryV2");
 const { isCheckoutRegion } = require("../utils/checkoutRegion");
 const { objectId, normalize, available, makeQuote, digest, reject } = require("./checkoutQuote");
 const stripe = require("./stagingStripe");
+const intentStatuses = [
+  "requires_payment_method", "requires_confirmation", "requires_action", "processing",
+  "requires_capture", "canceled", "succeeded"
+];
 
 async function rows(items, session) {
   const offers = await Inventory.find({ item: { $in: items }, availability: "AVAILABLE", migration_status: "VERIFIED", is_private: false })
@@ -74,6 +78,20 @@ async function owned(customer, id) {
   const group = await CheckoutGroup.findOne({ _id: objectId(id), customer }).lean();
   if (!group) reject(404, "Checkout could not be found.");
   return group;
+}
+async function providerStatus(customer, id) {
+  if (process.env.STAGING_MODE !== "true") reject(404, "Payment status unavailable.");
+  const group = await owned(customer, id);
+  if (group.payment_provider !== "stripe" || !group.payment_reference) reject(404, "Payment status unavailable.");
+  const remote = await stripe.retrieve(group.payment_reference);
+  stripe.assertSession(group, remote);
+  const intent = remote.payment_intent;
+  return {
+    session_status: ["open", "complete", "expired"].includes(remote.status) ? remote.status : null,
+    payment_status: ["unpaid", "paid", "no_payment_required"].includes(remote.payment_status) ? remote.payment_status : null,
+    intent_status: intentStatuses.includes(intent?.status) ? intent.status : null,
+    has_payment_error: Boolean(intent?.last_payment_error)
+  };
 }
 async function transaction(work) {
   const session = await mongoose.startSession();
@@ -215,4 +233,4 @@ async function reconcile() {
     try { await refresh(group); } catch { console.warn("Staging checkout reconciliation deferred", String(group._id)); }
   }
 }
-module.exports = { normalize, options, quote, verifiedCustomer, save, owned, pay, settle, receipt, refresh, processEvent, reconcile };
+module.exports = { normalize, options, quote, verifiedCustomer, save, owned, providerStatus, pay, settle, receipt, refresh, processEvent, reconcile };
