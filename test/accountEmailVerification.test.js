@@ -188,13 +188,20 @@ test("email verification over HTTP with a disposable database and captured mail"
 
   await t.test("an already verified account can add email only in its own session", async () => {
     const { id, email, password } = await signup("phone-verified@example.com");
-    await db.collection("users").updateOne({ email }, { $set: { isVerified: true, phone_number_verified: true } });
+    await db.collection("users").updateOne({ email }, { $set: {
+      isVerified: true, phone_number_verified: true,
+      tokens: { passwordResetToken: "fixture-reset", emailValidationToken: "fixture-access" },
+      email_token: "obsolete-fixture-hash", email_token_expires_at: new Date(0),
+      email_token_sent_at: new Date(0), email_token_attempts: 3
+    } });
     const before = messages.length;
     assert.equal((await send(email)).status, 200);
     assert.equal(messages.length, before);
     const signedIn = await request("POST", "/user/signin", { email, password });
     assert.equal(signedIn.status, 200);
+    assert.equal(signedIn.body.data.isVerified, true);
     assert.equal(signedIn.body.data.user.email_verified, false);
+    noEmbeddedSecrets(signedIn.body.data.user);
     const token = signedIn.body.data.token;
     assert.equal((await send(email, token)).status, 200);
     const code = lastCode(email);
