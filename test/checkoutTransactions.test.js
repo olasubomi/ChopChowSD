@@ -241,7 +241,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.deepEqual((await request(pantry, list)).body.orders, []);
     assert.equal((await request(pantry, list + "/" + rice, "FULFILLED")).code, 409);
   });
-  await t.test("managers publish independent store offers and stale edits cannot overwrite reserved stock", async () => {
+  await t.test("managers publish independent store offers and stale edits cannot overwrite reserved stock", async t => {
     const firstManager = new mongoose.Types.ObjectId();
     const secondManager = new mongoose.Types.ObjectId();
     const unverified = new mongoose.Types.ObjectId();
@@ -332,6 +332,14 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       }
       assert.deepEqual(await units(), [2,2]);
       assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
+      // A failed inventory write must roll the refund record and order back too.
+      const write = StoreInventoryV2.updateOne;
+      try {
+        StoreInventoryV2.updateOne = async () => ({matchedCount:0});
+        await assert.rejects(apply(), {status:409});
+      } finally { StoreInventoryV2.updateOne = write; }
+      assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
+      assert.deepEqual(await units(), [2,2]);
       await Promise.all([apply(),apply()]);
       await apply();
       assert.deepEqual(await units(), [3,2]);
