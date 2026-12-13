@@ -385,4 +385,54 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.equal(String(paidOrder.store), selected.store);
     assert.equal(paidOrder.quote.fulfillment_region, region);
   });
+  await t.test("first-party shipping from payment to assigned manager and customer tracking", async () => {
+    const item = sample.items[1];
+    const manager = oid();
+    await db.collection("users").insertOne({_id:manager, isVerified:true});
+    const inventory = await StoreInventoryV2.findOne({store:item.store,item:item.item}).lean();
+    await StoreCheckoutPolicy.updateOne({store:item.store}, {$set:{
+      owner_type:"CHOP_CHOW", order_managers:[manager], shipping:{
+        source:"SUPPLIER_DIRECT", destinations:["NC-27701"], inventory:[inventory._id], cents:350, tax_bps:0
+      }
+    }}, {runValidators:true});
+    const options = await post("checkout/options",{items:[item.item]});
+    assert.ok(options.data.some(o => o.store === item.store && o.shipping_enabled));
+    const basket = {items:[item],method:"SHIPPING",region:sample.region,recipient:"Demo Buyer",
+      address:"12 Example St",city:"Durham",state:"NC",postal_code:"27701"};
+    const quote = await post("checkout/quote",basket);
+    assert.equal(quote.data.total_cents,770);
+    const created = await post("createOrder",{...basket,quote_hash:quote.data.quote_hash},"first-party-shipping-test");
+    assert.equal(created.status,200);
+    const checkoutId = created.data.id;
+    const payment = {...session,id:"cs_test_shipping",amount_total:770,client_reference_id:checkoutId};
+    await service.pay(customer,checkoutId,{createSession:async () => payment});
+    await service.settle(checkoutId,{...payment,status:"complete",payment_status:"paid",
+      payment_intent:{id:"pi_ship",status:"succeeded",currency:"usd",amount_received:770}});
+    const receipt = async () => service.receipt(await service.owned(customer,checkoutId));
+    const order = (await receipt()).orders[0].id;
+    const tracking = {carrier:"UPS",number:"DEMO123456"};
+    async function route(actor,status,details) {
+      const res = await fetch("http://127.0.0.1:"+server.address().port+"/api/order/supplier-orders"+(status?"/"+order:""),{
+        method:status?"PATCH":"GET",headers:{"Content-Type":"application/json",Authorization:"Bearer "+require("jsonwebtoken").sign({id:String(actor)},process.env.SECRET)},
+        body:status?JSON.stringify({status,tracking:details}):undefined
+      });
+      return {code:res.status,data:await res.json()};
+    }
+    assert.equal((await route(manager)).data.orders[0].ship_to,undefined);
+    assert.equal((await route(customer,"ACCEPTED")).code,404);
+    assert.equal((await route(manager,"SHIPPED",tracking)).code,409);
+    assert.equal((await route(manager,"ACCEPTED")).code,200);
+    const active = (await route(manager)).data.orders[0];
+    assert.equal(active.ship_to.recipient,basket.recipient);
+    assert.equal(active.shipping_source,"SUPPLIER_DIRECT");
+    assert.equal((await route(manager,"READY")).code,409);
+    assert.equal((await route(manager,"FULFILLED")).code,409);
+    assert.equal((await route(manager,"SHIPPED",{carrier:"custom",number:"https://example.com"})).code,400);
+    assert.equal((await route(manager,"SHIPPED",tracking)).code,200);
+    assert.equal((await route(manager,"SHIPPED",tracking)).code,200);
+    assert.equal((await route(manager,"SHIPPED",{...tracking,number:"OTHER123"})).code,409);
+    assert.equal((await route(manager)).data.orders[0].ship_to,undefined);
+    assert.deepEqual((await receipt()).orders[0].tracking,tracking);
+    assert.equal((await SupplierOrder.findById(order)).status_history.length,2);
+  });
 });

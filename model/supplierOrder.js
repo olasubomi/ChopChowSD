@@ -17,6 +17,7 @@ const lineSchema = new Schema({
 const supplierQuoteSchema = new Schema({
   store: { ...id, ref: "Supplier" }, store_name: { type: String, required: true },
   owner_type: { type: String, enum: ["CHOP_CHOW", "THIRD_PARTY"], required: true },
+  shipping_source: { type: String, enum: ["SUPPLIER_DIRECT", "WAREHOUSE"] },
   fulfillment_region: { type: String, validate: isCheckoutRegion, required: true },
   currency: { type: String, enum: ["USD"], required: true },
   line_items: { type: [lineSchema], required: true },
@@ -29,6 +30,7 @@ const supplierOrderSchema = new Schema({
   store: { ...id, ref: "Supplier", immutable: true },
   quote: { type: supplierQuoteSchema, required: true, immutable: true },
   status: { type: String, required: true, default: "AWAITING_ACCEPTANCE" },
+  tracking: { type: new Schema({ carrier: String, number: String }, { _id: false }) },
   status_history: { type: [new Schema({
     status: { type: String, required: true },
     changed_by: { ...id, ref: "User" },
@@ -50,6 +52,13 @@ const policySchema = new Schema({
   owner_type: { type: String, required: true, enum: ["CHOP_CHOW", "THIRD_PARTY"] },
   // Fulfillment access is assigned on the server-controlled checkout policy.
   order_managers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: undefined, select: false },
+  // Explicit pilot allowlist. No shipping defaults for existing stores.
+  shipping: { type: new Schema({
+    source: { type: String, enum: ["SUPPLIER_DIRECT", "WAREHOUSE"], required: true },
+    inventory: [{ type: Schema.Types.ObjectId, ref: "StoreInventoryV2" }],
+    destinations: [{ type: String, match: /^[A-Z]{2}-[0-9]{5}$/ }],
+    cents: cents, tax_bps: { type: Number, required: true, min: 0, max: 10000, validate: Number.isSafeInteger }
+  }, { _id: false }) },
   pickup_enabled: Boolean, delivery_postcodes: [String],
   delivery_cents: cents, delivery_tax_bps: { type: Number, min: 0, max: 10000, validate: Number.isSafeInteger }
 }, { collection: "store_checkout_policies" });

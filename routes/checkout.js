@@ -45,7 +45,7 @@ router.get("/checkout/:id/provider-status", ...signedIn((req, id) => service.pro
 router.post("/checkout/:id/payment", ...signedIn((req, id) => service.pay(id, req.params.id)));
 const supplierPrompt = "Sign in to manage your store's orders.";
 router.get("/supplier-orders", ...signedIn((req, id) => fulfillment.listOrders(id, req.query.before), supplierPrompt));
-router.patch("/supplier-orders/:id", ...signedIn((req, id) => fulfillment.updateStatus(id, req.params.id, req.body?.status), supplierPrompt));
+router.patch("/supplier-orders/:id", ...signedIn((req, id) => fulfillment.updateStatus(id, req.params.id, req.body?.status, req.body?.tracking), supplierPrompt));
 const webhook = endpoint(async req => {
   await service.processEvent(stripe.webhookEvent(req.body, req.get("Stripe-Signature")));
   return { received: true };
