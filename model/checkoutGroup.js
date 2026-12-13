@@ -22,6 +22,7 @@ const checkoutGroupSchema = new Schema({
   supplier_quotes: { type: [supplierQuoteSchema], default: undefined, immutable: true },
   payment_intent: { type: String, index: true, sparse: true },
   expires_at: { type: Date, index: true },
+  supplier_refunded_cents: { type: Number, min: 0, validate: Number.isSafeInteger },
   payment_provider: { type: String },
   payment_reference: { type: String },
   item_subtotal_cents: { type: Number, required: true, min: 0 },

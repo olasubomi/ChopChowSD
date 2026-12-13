@@ -29,6 +29,8 @@ const supplierOrderSchema = new Schema({
   store: { ...id, ref: "Supplier", immutable: true },
   quote: { type: supplierQuoteSchema, required: true, immutable: true },
   status: { type: String, required: true, default: "AWAITING_ACCEPTANCE" },
+  refund_reference: { type: String, select: false },
+  refund_cents: { type: Number, min: 0, validate: Number.isSafeInteger },
   status_history: { type: [new Schema({
     status: { type: String, required: true },
     changed_by: { ...id, ref: "User" },
