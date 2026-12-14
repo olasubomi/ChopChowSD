@@ -5,6 +5,7 @@ const { validId, verifiedActor, managedBy, profileScope, storeAccess } = require
 const { listStoresForModeration, moderateStore } = require("../../repository/store");
 
 const { shippingOverview } = require("../../services/shippingOverview");
+const { storageEnabled } = require("../../services/supplierLeads");
 
 const moderationStatuses = new Set(["PUBLIC", "PENDING", "REJECTED"]);
 
@@ -89,7 +90,7 @@ module.exports = {
           store: req.params.storeId.toLowerCase(), actor: req.storeActor,
           owner: req.storeAccess.owner, pilot: process.env.SHIPPING_OVERVIEW_STORE_ID
         });
-        if (overview) access.shippingOverview = overview;
+        if (overview) access.shippingOverview = { ...overview, leadStorage: storageEnabled() };
       }
       return storeResponse(res, store && { ...store, access });
     } catch (error) {

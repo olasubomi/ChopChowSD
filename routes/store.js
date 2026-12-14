@@ -5,6 +5,7 @@ const {
   requireVerifiedActor, requireStoreModerator, requireStoreAccess, requireSelf, restrictStoreUpdate, restrictStoreCreate
 } = require("../utils/middleware/storeAuthorization");
 
+const { directory } = require("../services/supplierLeads");
 const owner = requireStoreAccess(true);
 const editor = requireStoreAccess();
 const photos = uploadToCloudinary.fields([
@@ -14,6 +15,8 @@ const photos = uploadToCloudinary.fields([
 router.use(require("./storeInventory"));
 router.post("/createstore", requireVerifiedActor, photos, restrictStoreCreate, StoreController.createStore);
 router.get("/manage/:storeId", requireVerifiedActor, editor, StoreController.getManagedStore);
+router.get("/manage/:storeId/supplier-leads", requireVerifiedActor, owner, directory);
+router.put("/manage/:storeId/supplier-leads", requireVerifiedActor, owner, directory);
 router.get("/moderation/list/:page", requireVerifiedActor, requireStoreModerator, StoreController.listStoresForModeration);
 router.get("/moderation/:storeId", requireVerifiedActor, requireStoreModerator, StoreController.getStoreForModeration);
 router.patch("/moderation/:storeId/status", requireVerifiedActor, requireStoreModerator, StoreController.updateStoreModerationStatus);
