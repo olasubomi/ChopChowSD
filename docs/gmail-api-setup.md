@@ -40,3 +40,7 @@ Do not commit real values. Do not deploy before the OAuth credentials have been 
 ## Dependencies
 
 This branch is based on `fix/auth-password-reset-delivery` (draft backend PR #219). Frontend recovery handling is in draft CCNext PR #269. Rebase or merge in dependency order after review.
+
+## Production release gate (CCD-499)
+
+Before merging the production authentication release PR, confirm the production Render service `chopchowsd` has `APP_URL=https://www.chopchow.app` (or the canonical live HTTPS origin), `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REFRESH_TOKEN`, and `GMAIL_SENDER_EMAIL` configured for the intended sender. Do not copy or expose secrets in GitHub. The staging service has its own environment settings; they do not prove production is configured. The production Vercel project must point `NEXT_PUBLIC_API_URL` to `https://chopchowsd.onrender.com/api` (verified 2026-11-22). Obtain explicit approval before merging or deploying. After deployment, perform a real production reset-email and login test using a designated test account.
