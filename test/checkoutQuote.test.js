@@ -60,3 +60,30 @@ test("validates test-mode webhook signatures, freshness and billing reference", 
     assert.throws(() => stripe.assertSession(group, { ...remote, ...change }));
   }
 });
+
+test("first-party shipping quotes require an approved offer, destination and rate", () => {
+  const body = { method: "SHIPPING", items: [sample.items[0]], recipient: "Demo Buyer",
+    address: "12 Example St", city: "Durham", state: "nc", postal_code: "27701", delivery_cents: 0 };
+  function enable(data) {
+    Object.assign(data.policies[0], { owner_type: "CHOP_CHOW", shipping: {
+      source: "SUPPLIER_DIRECT", destinations: ["NC-27701"], cents: 500, tax_bps: 500,
+      inventory: [data.offers[0]._id]
+    } });
+  }
+  const quote = review(body, enable);
+  assert.equal(quote.total_cents, 1155);
+  assert.equal(quote.tax_cents, 55);
+  assert.equal(quote.suppliers[0].shipping_source, "SUPPLIER_DIRECT");
+  assert.equal(quote.fulfillment.state, "NC");
+  assert.equal(review({...body,items:[...body.items,...body.items]},enable).delivery_cents,500);
+  assert.throws(() => review(body));
+  for (const change of [{state:"CA"}, {postal_code:"27702"}, {recipient:" "}, {city:""}, {items:sample.items}]) {
+    assert.throws(() => review({...body,...change}, enable));
+  }
+  for (const change of [{inventory:[]}, {source:"OTHER"}, {tax_bps:null}, {cents:-1}]) {
+    assert.throws(() => review(body, d => { enable(d); Object.assign(d.policies[0].shipping,change); }));
+  }
+  const warehouse = review(body, d => { enable(d); d.policies[0].shipping.source = "WAREHOUSE"; });
+  assert.notEqual(warehouse.quote_hash, quote.quote_hash);
+  assert.throws(() => review(body, d => { enable(d); d.policies[0].owner_type = "THIRD_PARTY"; }));
+});

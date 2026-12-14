@@ -16,7 +16,7 @@ function objectId(value) {
 function digest(value) { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
 function normalize(body = {}) {
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > 100) reject(400, "Choose 1 to 100 basket lines.");
-  if (!isCheckoutRegion(body.region) || !["PICKUP", "DELIVERY"].includes(body.method)) reject(400, "Choose a valid region and pickup or delivery.");
+  if (!isCheckoutRegion(body.region) || !["PICKUP", "DELIVERY", "SHIPPING"].includes(body.method)) reject(400, "Choose a valid region and fulfillment method.");
   const fulfillment = { method: body.method, region: body.region, postal_code: "", address: "" };
   if (body.method === "DELIVERY") {
     if (typeof body.postal_code !== "string" || !/^\d{5}$/.test(body.postal_code) ||
@@ -26,6 +26,19 @@ function normalize(body = {}) {
     fulfillment.postal_code = body.postal_code;
     fulfillment.address = body.address.trim();
   }
+  if (body.method === "SHIPPING") {
+    for (const [key, max] of Object.entries({ recipient: 100, address: 200, city: 100, state: 2, postal_code: 5 })) {
+      const value = body[key];
+      if (typeof value !== "string" || !value.trim() || value.length > max || /[\x00-\x1f\x7f]/.test(value)) {
+        reject(400, "Enter the recipient and complete US shipping address.");
+      }
+      fulfillment[key] = value.trim();
+    }
+    fulfillment.state = fulfillment.state.toUpperCase();
+    if (!/^[A-Z]{2}$/.test(fulfillment.state) || !/^\d{5}$/.test(fulfillment.postal_code) || fulfillment.address.length < 3) {
+      reject(400, "Enter a street address, two-letter state and five-digit ZIP code.");
+    }
+  }
   const lines = new Map();
   for (const line of body.items) {
     const item = objectId(line?.item), store = objectId(line?.store);
@@ -34,6 +47,9 @@ function normalize(body = {}) {
     const quantity = (lines.get(key)?.quantity || 0) + line.quantity;
     if (quantity > 999) reject(400, "The maximum quantity per supplier item is 999.");
     lines.set(key, { item, store, quantity });
+  }
+  if (body.method === "SHIPPING" && new Set([...lines.values()].map(line => line.store)).size !== 1) {
+    reject(409, "Ship items from one store at a time.");
   }
   return { ...fulfillment, items: [...lines.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, line]) => line) };
 }
@@ -50,6 +66,13 @@ function available(offer, policy, region) {
     money(offer.tax_bps) && offer.tax_bps <= 10000 && money(offer.unit_discount_cents ?? 0) &&
     (offer.unit_discount_cents || 0) <= offer.price_cents);
 }
+function canShip(offer, policy) {
+  const ship = policy?.shipping;
+  return policy?.owner_type === "CHOP_CHOW" && ["SUPPLIER_DIRECT", "WAREHOUSE"].includes(ship?.source) &&
+    Array.isArray(ship.inventory) && ship.inventory.some(id => String(id) === String(offer._id)) &&
+    Array.isArray(ship.destinations) && ship.destinations.some(value => /^[A-Z]{2}-[0-9]{5}$/.test(value)) &&
+    money(ship.cents) && money(ship.tax_bps) && ship.tax_bps <= 10000;
+}
 function makeQuote(request, offers, policies) {
   const policyByStore = new Map(policies.map(p => [String(p.store), p]));
   const byPair = new Map(offers.filter(o => o.store && o.item).map(o => [o.store._id + "/" + o.item._id, o]));
@@ -57,7 +80,11 @@ function makeQuote(request, offers, policies) {
   const quoted = request.items.map(line => {
     const key = line.store + "/" + line.item, offer = byPair.get(key), policy = policyByStore.get(line.store);
     if (!offer || !available(offer, policy, request.region)) reject(409, "A selected supplier offer is unavailable. Review your basket.");
-    if (request.method === "PICKUP" ? !policy.pickup_enabled : !policy.delivery_postcodes?.includes(request.postal_code)) {
+    if (request.method === "SHIPPING") {
+      if (!canShip(offer, policy) || !policy.shipping.destinations.includes(request.state + "-" + request.postal_code)) {
+        reject(409, "Shipping is unavailable for this item or destination.");
+      }
+    } else if (request.method === "PICKUP" ? !policy.pickup_enabled : !policy.delivery_postcodes?.includes(request.postal_code)) {
       reject(409, "One of the suppliers cannot fulfill this basket at the selected location.");
     }
     if (offer.stock_policy === "TRACKED" && offer.quantity_in_stock < line.quantity) reject(409, "A supplier has fewer units available than requested.");
@@ -74,9 +101,12 @@ function makeQuote(request, offers, policies) {
   for (const group of suppliers) {
     const policy = policyByStore.get(group.store);
     group.store_name = byPair.get(group.store + "/" + group.line_items[0].item).store.store_name;
-    group.delivery_cents = request.method === "PICKUP" ? 0 : policy.delivery_cents;
+    // Keep one transport fee in the existing receipt and Stripe allocation.
+    const shipping = request.method === "SHIPPING" ? policy.shipping : null;
+    if (shipping) group.shipping_source = shipping.source;
+    group.delivery_cents = request.method === "PICKUP" ? 0 : shipping ? shipping.cents : policy.delivery_cents;
     if (!money(group.delivery_cents)) reject(409, "Delivery pricing is unavailable for one supplier.");
-    group.tax_cents = group.delivery_cents ? tax(group.delivery_cents, policy.delivery_tax_bps) : 0;
+    group.tax_cents = group.delivery_cents ? tax(group.delivery_cents, shipping ? shipping.tax_bps : policy.delivery_tax_bps) : 0;
     group.discount_cents = 0;
     for (const line of group.line_items) {
       Object.assign(line, details.get(group.store + "/" + line.item));
@@ -93,4 +123,4 @@ function makeQuote(request, offers, policies) {
   const { items, ...fulfillment } = request;
   return { ...totals, currency: "USD", fulfillment, suppliers, quote_hash: digest({ request, suppliers }) };
 }
-module.exports = { CheckoutError, reject, objectId, normalize, available, makeQuote, digest };
+module.exports = { canShip, CheckoutError, reject, objectId, normalize, available, makeQuote, digest };

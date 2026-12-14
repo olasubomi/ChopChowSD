@@ -220,4 +220,35 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     assert.equal((await Supplier.findById(firstStore).lean()).status, "PUBLIC");
     assert.equal(await StoreCheckoutPolicy.countDocuments(), 0);
   });
+
+  await t.test("private lead storage requires the assigned pilot owner and rejects stale saves", async () => {
+    const path = manage + "/supplier-leads";
+    const draft = { revision: 0, leads: [{ supplier: "Test vendor", product: "Cup", email: "private@example.test" }] };
+    process.env.SHIPPING_OVERVIEW_STORE_ID = String(firstStore);
+    delete process.env.SHIPPING_LEAD_STORAGE_ENABLED;
+    assert.equal((await request(owner, path)).status, 404);
+    process.env.SHIPPING_LEAD_STORAGE_ENABLED = "true";
+    assert.equal((await request(owner, path)).status, 403);
+    const policies = StoreCheckoutPolicy.collection;
+    await policies.insertOne({ store: firstStore, owner_type: "THIRD_PARTY", order_managers: [owner, delegate] });
+    assert.equal((await request(owner, path, "PUT", draft)).status, 403);
+    await policies.updateOne({ store: firstStore }, { $set: { owner_type: "CHOP_CHOW" } });
+    assert.equal((await request(owner, manage)).body.data.access.shippingOverview.leadStorage, true);
+    assert.equal((await request(null, path)).status, 401);
+    assert.equal((await request(delegate, path, "PUT", draft)).status, 403);
+    assert.equal((await request(owner, "/stores/manage/" + otherStore + "/supplier-leads")).status, 403);
+    assert.deepEqual((await request(owner, path)).body, { revision: 0, leads: [] });
+    assert.equal((await request(owner, path, "PUT", { ...draft, approved: true })).status, 400);
+    const saves = await Promise.all([1, 2].map(() => request(owner, path, "PUT", draft)));
+    assert.deepEqual(saves.map(r => r.status).sort(), [200, 409]);
+    const read = await request(owner, path);
+    assert.equal(read.body.revision, 1);
+    assert.equal(read.body.leads[0].email, draft.leads[0].email);
+    assert.equal(JSON.stringify((await request(null, "/stores/getstore/" + firstStore)).body).includes("private@example.test"), false);
+    assert.equal((await request(owner, path, "PUT", { revision: 1, leads: [] })).body.revision, 2);
+    assert.equal((await request(owner, path, "PUT", { ...draft, revision: 1 })).status, 409);
+    assert.deepEqual((await request(owner, path)).body.leads, []);
+    await policies.updateOne({ store: firstStore }, { $set: { order_managers: [] } });
+    assert.equal((await request(owner, path)).status, 403);
+  });
 });

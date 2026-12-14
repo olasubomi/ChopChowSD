@@ -17,7 +17,7 @@ const checkoutGroupSchema = new Schema({
   request_hash: { type: String, immutable: true },
   quote_hash: { type: String, immutable: true },
   fulfillment: { type: new Schema({
-    method: String, region: String, postal_code: String, address: String
+    recipient: String, city: String, state: String, method: String, region: String, postal_code: String, address: String
   }, { _id: false }), immutable: true },
   supplier_quotes: { type: [supplierQuoteSchema], default: undefined, immutable: true },
   payment_intent: { type: String, index: true, sparse: true },

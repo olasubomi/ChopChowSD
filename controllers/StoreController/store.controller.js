@@ -4,6 +4,9 @@ const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
 const { validId, verifiedActor, managedBy, profileScope, storeAccess } = require("../../utils/middleware/storeAuthorization");
 const { listStoresForModeration, moderateStore } = require("../../repository/store");
 
+const { shippingOverview } = require("../../services/shippingOverview");
+const { storageEnabled } = require("../../services/supplierLeads");
+
 const moderationStatuses = new Set(["PUBLIC", "PENDING", "REJECTED"]);
 
 function managementError(res, error) {
@@ -82,6 +85,13 @@ module.exports = {
       const access = managementAccess(req.storeAccess);
       const scope = profileScope(req.params.storeId, req.storeActor, access.canManageStaff);
       const store = await StoreService.getSinglStore(scope, { management: true, staff: access.canManageStaff });
+      if (store && access.canManageStaff && process.env.SHIPPING_OVERVIEW_STORE_ID) {
+        const overview = await shippingOverview({
+          store: req.params.storeId.toLowerCase(), actor: req.storeActor,
+          owner: req.storeAccess.owner, pilot: process.env.SHIPPING_OVERVIEW_STORE_ID
+        });
+        if (overview) access.shippingOverview = { ...overview, leadStorage: storageEnabled() };
+      }
       return storeResponse(res, store && { ...store, access });
     } catch (error) {
       return managementError(res, error);

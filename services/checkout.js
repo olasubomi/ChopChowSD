@@ -7,7 +7,7 @@ const { CheckoutGroup } = require("../model/checkoutGroup");
 const { SupplierOrder, StoreCheckoutPolicy } = require("../model/supplierOrder");
 const { StoreInventoryV2: Inventory } = require("../model/storeInventoryV2");
 const { isCheckoutRegion } = require("../utils/checkoutRegion");
-const { objectId, normalize, available, makeQuote, digest, reject } = require("./checkoutQuote");
+const { objectId, normalize, canShip, available, makeQuote, digest, reject } = require("./checkoutQuote");
 const stripe = require("./stagingStripe");
 const intentStatuses = [
   "requires_payment_method", "requires_confirmation", "requires_action", "processing",
@@ -33,6 +33,7 @@ async function options(items, region) {
     return [{
       item: String(row.item._id), store: String(row.store._id), store_name: row.store.store_name, item_name: row.item.item_name,
       unit_price_cents: row.price_cents, currency: row.currency, region: policy.region,
+      shipping_enabled: canShip(row, policy),
       pickup_enabled: policy.pickup_enabled === true,
       delivery_enabled: Array.isArray(policy.delivery_postcodes) && policy.delivery_postcodes.some(zip => typeof zip === "string" && /^\d{5}$/.test(zip))
     }];
@@ -190,11 +191,11 @@ async function settle(id, remote) {
   });
 }
 async function receipt(group) {
-  const orders = group.orders?.length ? await SupplierOrder.find({ checkout: group._id, customer: group.customer }).select("store status").lean() : [];
+  const orders = group.orders?.length ? await SupplierOrder.find({ checkout: group._id, customer: group.customer }).select("store status tracking").lean() : [];
   return { id: String(group._id), status: group.status, payment_state: group.payment_state, currency: group.currency, fulfillment: group.fulfillment,
     item_subtotal_cents: group.item_subtotal_cents, tax_cents: group.tax_cents, delivery_cents: group.delivery_cents,
     discount_cents: group.discount_cents, total_cents: group.total_cents, suppliers: group.supplier_quotes,
-    orders: orders.map(o => ({ id: String(o._id), store: String(o.store), status: o.status })), payment_configured: stripe.configured() };
+    orders: orders.map(o => ({ id: String(o._id), store: String(o.store), status: o.status, tracking: o.tracking })), payment_configured: stripe.configured() };
 }
 async function refresh(group, gateway = stripe) {
   if (group.status === "DRAFT" && Date.now() - new Date(group.createdAt).getTime() > 12 * 3600000) {
