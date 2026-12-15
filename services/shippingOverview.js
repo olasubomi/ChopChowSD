@@ -9,11 +9,14 @@ async function shippingOverview({ store, actor, owner, pilot }, policies = Store
   const policy = await policies.findOne({
     store, owner_type: "CHOP_CHOW", order_managers: actor
   }).select("owner_type shipping").lean();
-  // Before checkout setup, expose only the existing empty setup state and directory.
-  // Any policy (including a partner policy) restores the normal assignment check.
+  // A dormant first-party checkout policy must preserve the staging owner directory.
+  // Never expose shipping settings through this exception.
   if (!policy && process.env.STAGING_MODE === "true" &&
       process.env.SHIPPING_LEAD_STORAGE_ENABLED === "true" &&
-      !await policies.exists({ store })) {
+      !await policies.exists({ store, $or: [
+        { owner_type: { $ne: "CHOP_CHOW" } }, { shipping: { $exists: true } },
+        { pickup_enabled: true }, { "delivery_postcodes.0": { $exists: true } }
+      ] })) {
     return { store, state: "UNSET" };
   }
   if (policy?.owner_type !== "CHOP_CHOW") return;
