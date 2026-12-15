@@ -228,7 +228,18 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     delete process.env.SHIPPING_LEAD_STORAGE_ENABLED;
     assert.equal((await request(owner, path)).status, 404);
     process.env.SHIPPING_LEAD_STORAGE_ENABLED = "true";
+    process.env.STAGING_MODE = "false";
     assert.equal((await request(owner, path)).status, 403);
+    process.env.STAGING_MODE = "true";
+    assert.deepEqual((await request(owner, manage)).body.data.access.shippingOverview,
+      { store: String(firstStore), state: "UNSET", leadStorage: true });
+    assert.equal((await request(delegate, path)).status, 403);
+    assert.equal((await request(second, path)).status, 403);
+    assert.equal((await request(unverified, path)).status, 403);
+    assert.equal((await request(owner, path, "PUT", draft)).body.revision, 1);
+    assert.equal((await request(owner, path)).body.leads[0].product, "Cup");
+    assert.equal(await StoreCheckoutPolicy.exists({ store: firstStore }), null);
+    await mongoose.connection.db.collection("supplier_lead_lists").deleteOne({ _id: firstStore });
     const policies = StoreCheckoutPolicy.collection;
     await policies.insertOne({ store: firstStore, owner_type: "THIRD_PARTY", order_managers: [owner, delegate] });
     assert.equal((await request(owner, path, "PUT", draft)).status, 403);
