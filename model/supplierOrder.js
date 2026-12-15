@@ -52,6 +52,10 @@ const policySchema = new Schema({
   owner_type: { type: String, required: true, enum: ["CHOP_CHOW", "THIRD_PARTY"] },
   // Fulfillment access is assigned on the server-controlled checkout policy.
   order_managers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: undefined, select: false },
+  supplier_access: { type: [new Schema({ user: Schema.Types.ObjectId, inventory: Boolean, fulfillment: Boolean }, { _id: false })], default: undefined, select: false },
+  access_revision: { type: Number, select: false },
+  access_history: { type: [new Schema({ actor: Schema.Types.ObjectId, user: Schema.Types.ObjectId, at: Date, reason: String,
+    before: { inventory: Boolean, fulfillment: Boolean }, after: { inventory: Boolean, fulfillment: Boolean } }, { _id: false })], default: undefined, select: false },
   // Explicit pilot allowlist. No shipping defaults for existing stores.
   shipping: { type: new Schema({
     source: { type: String, enum: ["SUPPLIER_DIRECT", "WAREHOUSE"], required: true },

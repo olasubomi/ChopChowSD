@@ -262,4 +262,44 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     await policies.updateOne({ store: firstStore }, { $set: { order_managers: [] } });
     assert.equal((await request(owner, path)).status, 403);
   });
+
+  await t.test("only platform moderators can split and revoke supplier permissions", async () => {
+    const moderator = new mongoose.Types.ObjectId();
+    await db.collection("users").insertOne({ _id: moderator, isVerified: true, super_app_admin: true });
+    const path = "/stores/moderation/" + firstStore + "/permissions";
+    const other = "/stores/moderation/" + otherStore + "/permissions";
+    const patch = { user: String(owner), revision: 0, reason: "Stock only", inventory: true, fulfillment: false };
+    const save = changes => request(moderator, path, "PATCH", { ...patch, ...changes });
+    const policies = StoreCheckoutPolicy.collection;
+    await policies.updateOne({ store: firstStore }, { $set: { order_managers: [owner, delegate] } });
+    assert.equal((await request(null, path)).status, 401);
+    for (const actor of [owner, second, delegate]) {
+      assert.equal((await request(actor, path)).status, 403);
+      assert.equal((await request(actor, path, "PATCH", patch)).status, 403);
+    }
+    assert.equal((await request(moderator, other)).body.configured, false);
+    assert.equal((await request(moderator, other, "PATCH", patch)).status, 409);
+    const view = (await request(moderator, path)).body;
+    assert.equal(view.accounts.find(a => a.id === String(owner)).fulfillment, true);
+    assert.equal((await save({ user: String(second) })).status, 403);
+    assert.equal((await save({ reason: " " })).status, 400);
+    assert.equal((await save({ shipping: true })).status, 400);
+    assert.equal((await save({})).body.revision, 1);
+    assert.equal((await save({})).status, 409);
+    const inventory = async () => (await request(owner, "/stores/inventory-v2/managed-stores")).body.stores.length;
+    const orders = async actor => (await require("../services/supplierFulfillment").listOrders(actor)).assigned;
+    assert.equal(await inventory(), 1);
+    assert.equal(await orders(String(owner)), false);
+    assert.equal(await orders(String(delegate)), true);
+    assert.equal((await save({ revision: 1, inventory: false, fulfillment: true })).body.revision, 2);
+    assert.equal(await inventory(), 0);
+    assert.equal(await orders(String(owner)), true);
+    assert.equal((await save({ revision: 2, inventory: false })).body.revision, 3);
+    assert.equal(await orders(String(owner)), false);
+    const stored = await policies.findOne({ store: firstStore });
+    assert.equal(stored.access_history.length, 3);
+    assert.equal(String(stored.access_history[0].actor), String(moderator));
+    assert.equal(stored.order_managers.length, 2);
+    assert.equal((await StoreCheckoutPolicy.findOne({ store: firstStore }).lean()).access_history, undefined);
+  });
 });

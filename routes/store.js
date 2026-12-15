@@ -17,6 +17,9 @@ router.post("/createstore", requireVerifiedActor, photos, restrictStoreCreate, S
 router.get("/manage/:storeId", requireVerifiedActor, editor, StoreController.getManagedStore);
 router.get("/manage/:storeId/supplier-leads", requireVerifiedActor, owner, directory);
 router.put("/manage/:storeId/supplier-leads", requireVerifiedActor, owner, directory);
+const { permissions } = require("../services/supplierPermissions");
+router.get("/moderation/:storeId/permissions", requireVerifiedActor, requireStoreModerator, permissions);
+router.patch("/moderation/:storeId/permissions", requireVerifiedActor, requireStoreModerator, permissions);
 router.get("/moderation/list/:page", requireVerifiedActor, requireStoreModerator, StoreController.listStoresForModeration);
 router.get("/moderation/:storeId", requireVerifiedActor, requireStoreModerator, StoreController.getStoreForModeration);
 router.patch("/moderation/:storeId/status", requireVerifiedActor, requireStoreModerator, StoreController.updateStoreModerationStatus);
