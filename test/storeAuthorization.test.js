@@ -259,7 +259,14 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     assert.equal((await request(owner, path, "PUT", { revision: 1, leads: [] })).body.revision, 2);
     assert.equal((await request(owner, path, "PUT", { ...draft, revision: 1 })).status, 409);
     assert.deepEqual((await request(owner, path)).body.leads, []);
-    await policies.updateOne({ store: firstStore }, { $set: { order_managers: [] } });
+    await policies.updateOne({ store: firstStore }, { $set: {
+      order_managers: [], pickup_enabled: false, delivery_postcodes: []
+    } });
+    assert.equal((await request(owner, path)).status, 200);
+    assert.equal((await request(delegate, path)).status, 403);
+    assert.deepEqual((await request(owner, "/stores/inventory-v2/managed-stores")).body.stores, []);
+    assert.equal((await require("../services/supplierFulfillment").listOrders(String(owner))).assigned, false);
+    await policies.updateOne({ store: firstStore }, { $set: { pickup_enabled: true } });
     assert.equal((await request(owner, path)).status, 403);
   });
 
