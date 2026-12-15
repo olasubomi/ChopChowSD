@@ -1,4 +1,5 @@
 "use strict";
+const { assigned } = require("./supplierPermissions");
 
 const mongoose = require("mongoose");
 const { CheckoutGroup } = require("../model/checkoutGroup");
@@ -16,7 +17,7 @@ function parseId(value) {
 }
 
 function assignedStores(actor) {
-  return StoreCheckoutPolicy.distinct("store", { order_managers: actor });
+  return StoreCheckoutPolicy.distinct("store", assigned(actor, "fulfillment"));
 }
 
 async function listOrders(actor, before) {
