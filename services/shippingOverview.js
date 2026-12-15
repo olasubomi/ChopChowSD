@@ -4,11 +4,18 @@ const { StoreCheckoutPolicy } = require("../model/supplierOrder");
 const { canShip } = require("./checkoutQuote");
 
 async function shippingOverview({ store, actor, owner, pilot }, policies = StoreCheckoutPolicy) {
-  // The pilot only adds a read-only view for an existing owner AND order manager.
+  // The caller verifies the account and loads current store ownership.
   if (!pilot || pilot !== store || !actor || actor !== owner) return;
   const policy = await policies.findOne({
     store, owner_type: "CHOP_CHOW", order_managers: actor
   }).select("owner_type shipping").lean();
+  // Before checkout setup, expose only the existing empty setup state and directory.
+  // Any policy (including a partner policy) restores the normal assignment check.
+  if (!policy && process.env.STAGING_MODE === "true" &&
+      process.env.SHIPPING_LEAD_STORAGE_ENABLED === "true" &&
+      !await policies.exists({ store })) {
+    return { store, state: "UNSET" };
+  }
   if (policy?.owner_type !== "CHOP_CHOW") return;
   const ship = policy.shipping;
   if (!ship) return { store, state: "UNSET" };
