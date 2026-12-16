@@ -11,22 +11,24 @@ function preview(input, offers, leads) {
   const { inventory, source, lead, sku, pack, unit, cost, quantity, freight, handling,
     processing, fee, threshold, tax, destinations, preparation, transit } = input || {};
   const offer = offers.find(o => o.id === inventory);
+  const price = inventory === "sample" && input?.samplePrice !== undefined ? input.samplePrice : offer?.price;
   const vendor = leads.find(l => l.id === lead);
   if (!offer || !["WAREHOUSE","SUPPLIER_DIRECT"].includes(source) ||
       (source === "SUPPLIER_DIRECT" ? !vendor : lead !== "") ||
       !label(sku) || !label(unit) || !integer(pack,10000,1) || !integer(quantity,1000,1) ||
-      ![cost,freight,handling,processing,fee,offer.price,offer.discount].every(n => integer(n)) ||
-      offer.price <= offer.discount || !(threshold === null || integer(threshold,99999999,1)) ||
+      ![cost,freight,handling,processing,fee,price,offer.discount].every(n => integer(n)) ||
+      price <= offer.discount || !(threshold === null || integer(threshold,99999999,1)) ||
       !integer(tax,10000) || !integer(preparation,365) || !integer(transit,365,1) ||
       !Array.isArray(destinations) || !destinations.length || destinations.length > 100 ||
       destinations.some(d => typeof d !== "string" || !/^[A-Z]{2}-[0-9]{5}$/.test(d)) ||
       new Set(destinations).size !== destinations.length) return null;
-  const merchandise = (offer.price - offer.discount) * quantity;
+  const merchandise = (price - offer.discount) * quantity;
   const shipping = threshold !== null && merchandise >= threshold ? 0 : fee;
   const revenue = merchandise + shipping;
   const contribution = revenue - cost * quantity - freight - handling - processing;
   const plan = { inventory, source, lead, sku: sku.trim(), pack, unit: unit.trim(), cost, quantity,
     freight, handling, processing, fee, threshold, tax, destinations, preparation, transit };
+  if (inventory === "sample" && input.samplePrice !== undefined) plan.samplePrice = price;
   return { plan, merchandise, shipping, shippingTax: Math.round(shipping * tax / 10000),
     contribution, margin: Math.round(contribution * 10000 / revenue), days: preparation + transit };
 }
