@@ -323,15 +323,16 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     assert.equal(await inventory(), 1);
     const catalog = "/stores/" + firstStore + "/inventory-v2/catalog";
     const salt = new mongoose.Types.ObjectId();
+    const image = "https://res.cloudinary.com/demo/image/upload/salt.jpg";
     await mongoose.model("Item").collection.insertMany([
-      { _id:salt, item_name:"salt", item_type:"Product", item_status:[{status:"Public"}] },
+      { _id:salt, item_name:"salt", itemImage0:image, item_type:"Product", item_status:[{status:"Public"}] },
       { item_name:"Hidden", item_type:"Product", item_status:[{status:"Public"}, {status:"Private"}] },
       { item_name:"Recipe", item_type:"Recipe", item_status:[{status:"Public"}] }
     ]);
     assert.equal((await request(null, catalog)).status, 401);
     assert.equal((await request(owner, catalog + "?after=bad")).status, 400);
     assert.deepEqual((await request(owner, catalog)).body, {
-      items:[{id:String(salt), name:"salt", type:"Product"}], next:null
+      items:[{id:String(salt), name:"salt", image, type:"Product"}], next:null
     });
     assert.deepEqual((await request(owner, catalog + "?after=" + salt)).body.items, []);
     assert.equal(await orders(String(owner)), false);
