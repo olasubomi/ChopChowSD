@@ -15,6 +15,9 @@ const photos = uploadToCloudinary.fields([
 router.use(require("./storeInventory"));
 router.post("/createstore", requireVerifiedActor, photos, restrictStoreCreate, StoreController.createStore);
 router.get("/manage/:storeId", requireVerifiedActor, editor, StoreController.getManagedStore);
+const { planner } = require("../services/shippingPlan");
+router.route("/manage/:storeId/shipping-plan").get(requireVerifiedActor, owner, planner)
+  .post(requireVerifiedActor, owner, planner).put(requireVerifiedActor, owner, planner);
 router.get("/manage/:storeId/supplier-leads", requireVerifiedActor, owner, directory);
 router.put("/manage/:storeId/supplier-leads", requireVerifiedActor, owner, directory);
 const { permissions } = require("../services/supplierPermissions");

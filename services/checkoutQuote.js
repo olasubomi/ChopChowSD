@@ -66,14 +66,24 @@ function available(offer, policy, region) {
     money(offer.tax_bps) && offer.tax_bps <= 10000 && money(offer.unit_discount_cents ?? 0) &&
     (offer.unit_discount_cents || 0) <= offer.price_cents);
 }
+function mapping(offer, policy) {
+  const matches = policy.vendor_mappings?.filter(m => String(m.inventory) === String(offer._id));
+  if (matches?.length !== 1) return;
+  const row = matches[0];
+  if (row.approved !== true || !/^[a-f0-9]{24}$/i.test(String(row.vendor)) ||
+      ![row.sku, row.unit].every(v => typeof v === "string" && v.trim()) ||
+      !money(row.pack) || !row.pack || !money(row.cost) || !money(row.freight)) return;
+  return { inventory:String(row.inventory), vendor:String(row.vendor), sku:row.sku,
+    pack:row.pack, unit:row.unit, cost:row.cost, freight:row.freight };
+}
 function canShip(offer, policy) {
   const ship = policy?.shipping;
   return policy?.owner_type === "CHOP_CHOW" && ["SUPPLIER_DIRECT", "WAREHOUSE"].includes(ship?.source) &&
     Array.isArray(ship.inventory) && ship.inventory.some(id => String(id) === String(offer._id)) &&
     Array.isArray(ship.destinations) && ship.destinations.some(value => /^[A-Z]{2}-[0-9]{5}$/.test(value)) &&
-    money(ship.cents) && money(ship.tax_bps) && ship.tax_bps <= 10000;
+    (ship.source === "WAREHOUSE" || Boolean(mapping(offer, policy))) && money(ship.cents) && money(ship.tax_bps) && ship.tax_bps <= 10000;
 }
-function makeQuote(request, offers, policies) {
+function makeQuote(request, offers, policies, assignment = []) {
   const policyByStore = new Map(policies.map(p => [String(p.store), p]));
   const byPair = new Map(offers.filter(o => o.store && o.item).map(o => [o.store._id + "/" + o.item._id, o]));
   const details = new Map();
@@ -83,6 +93,12 @@ function makeQuote(request, offers, policies) {
     if (request.method === "SHIPPING") {
       if (!canShip(offer, policy) || !policy.shipping.destinations.includes(request.state + "-" + request.postal_code)) {
         reject(409, "Shipping is unavailable for this item or destination.");
+      }
+      if (policy.shipping.source === "SUPPLIER_DIRECT") {
+        const source = mapping(offer, policy);
+        if (assignment.length && assignment[0].vendor !== source.vendor)
+          reject(409, "Choose items from one fulfillment source per shipment.");
+        assignment.push({ ...source, quantity:line.quantity, store:line.store });
       }
     } else if (request.method === "PICKUP" ? !policy.pickup_enabled : !policy.delivery_postcodes?.includes(request.postal_code)) {
       reject(409, "One of the suppliers cannot fulfill this basket at the selected location.");
@@ -121,6 +137,6 @@ function makeQuote(request, offers, policies) {
     reject(409, "This total is outside the supported payment range.");
   }
   const { items, ...fulfillment } = request;
-  return { ...totals, currency: "USD", fulfillment, suppliers, quote_hash: digest({ request, suppliers }) };
+  return { ...totals, currency: "USD", fulfillment, suppliers, quote_hash: digest({ request, suppliers, assignment: assignment.length ? assignment : undefined }) };
 }
 module.exports = { canShip, CheckoutError, reject, objectId, normalize, available, makeQuote, digest };

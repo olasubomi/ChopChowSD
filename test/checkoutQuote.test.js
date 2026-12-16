@@ -65,13 +65,18 @@ test("first-party shipping quotes require an approved offer, destination and rat
   const body = { method: "SHIPPING", items: [sample.items[0]], recipient: "Demo Buyer",
     address: "12 Example St", city: "Durham", state: "nc", postal_code: "27701", delivery_cents: 0 };
   function enable(data) {
-    Object.assign(data.policies[0], { owner_type: "CHOP_CHOW", shipping: {
+    Object.assign(data.policies[0], { owner_type: "CHOP_CHOW", vendor_mappings:[{inventory:data.offers[0]._id, vendor:"c".repeat(24), approved:true, sku:"PRIVATE", unit:"each", pack:1, cost:200, freight:100}], shipping: {
       source: "SUPPLIER_DIRECT", destinations: ["NC-27701"], cents: 500, tax_bps: 500,
       inventory: [data.offers[0]._id]
     } });
   }
   const quote = review(body, enable);
   assert.equal(quote.total_cents, 1155);
+  assert.equal(JSON.stringify(quote).includes("PRIVATE"), false);
+  for (const change of [{ approved:false }, { inventory:"wrong" }, { cost:-1 }, { sku:"" }, { pack:0 }]) {
+    assert.throws(() => review(body, d => { enable(d); Object.assign(d.policies[0].vendor_mappings[0], change); }));
+  }
+  assert.notEqual(review(body,d=>{ enable(d); d.policies[0].vendor_mappings[0].cost++; }).quote_hash,quote.quote_hash);
   assert.equal(quote.tax_cents, 55);
   assert.equal(quote.suppliers[0].shipping_source, "SUPPLIER_DIRECT");
   assert.equal(quote.fulfillment.state, "NC");
@@ -83,6 +88,16 @@ test("first-party shipping quotes require an approved offer, destination and rat
   for (const change of [{inventory:[]}, {source:"OTHER"}, {tax_bps:null}, {cents:-1}]) {
     assert.throws(() => review(body, d => { enable(d); Object.assign(d.policies[0].shipping,change); }));
   }
+  const pair = {...body, items:[sample.items[0], {...sample.items[1], store:sample.items[0].store}]};
+  function together(d) {
+    enable(d);
+    d.offers[1].store = d.offers[0].store;
+    const policy = d.policies[0];
+    policy.shipping.inventory.push(d.offers[1]._id);
+    policy.vendor_mappings.push({...policy.vendor_mappings[0],inventory:d.offers[1]._id});
+  }
+  assert.equal(review(pair,together).delivery_cents,500);
+  assert.throws(()=>review(pair,d=>{ together(d); d.policies[0].vendor_mappings[1].vendor="d".repeat(24); }), /one fulfillment source/);
   const warehouse = review(body, d => { enable(d); d.policies[0].shipping.source = "WAREHOUSE"; });
   assert.notEqual(warehouse.quote_hash, quote.quote_hash);
   assert.throws(() => review(body, d => { enable(d); d.policies[0].owner_type = "THIRD_PARTY"; }));

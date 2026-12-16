@@ -391,7 +391,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     await db.collection("users").insertOne({_id:manager, isVerified:true});
     const inventory = await StoreInventoryV2.findOne({store:item.store,item:item.item}).lean();
     await StoreCheckoutPolicy.updateOne({store:item.store}, {$set:{
-      owner_type:"CHOP_CHOW", order_managers:[manager], shipping:{
+      owner_type:"CHOP_CHOW", order_managers:[manager], vendor_mappings:[{inventory:inventory._id,vendor:new mongoose.Types.ObjectId(),approved:true,sku:"SECRET-SKU",pack:1,unit:"each",cost:100,freight:200}], shipping:{
         source:"SUPPLIER_DIRECT", destinations:["NC-27701"], inventory:[inventory._id], cents:350, tax_bps:0
       }
     }}, {runValidators:true});
@@ -404,6 +404,8 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     const created = await post("createOrder",{...basket,quote_hash:quote.data.quote_hash},"first-party-shipping-test");
     assert.equal(created.status,200);
     const checkoutId = created.data.id;
+    assert.equal((await CheckoutGroup.findById(checkoutId).select("+vendor_assignment").lean()).vendor_assignment[0].sku,"SECRET-SKU");
+    assert.equal(JSON.stringify(created.data).includes("SECRET-SKU"),false);
     const payment = {...session,id:"cs_test_shipping",amount_total:770,client_reference_id:checkoutId};
     await service.pay(customer,checkoutId,{createSession:async () => payment});
     await service.settle(checkoutId,{...payment,status:"complete",payment_status:"paid",

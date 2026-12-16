@@ -11,7 +11,7 @@ function policies(row) {
   return { findOne(query) {
     assert.deepEqual(query, { store, owner_type: "CHOP_CHOW", order_managers: actor });
     return { select(fields) {
-      assert.equal(fields, "owner_type shipping");
+      assert.equal(fields, "owner_type shipping vendor_mappings");
       return { lean: async () => row };
     } };
   } };
@@ -28,7 +28,7 @@ test("missing assignment or partner policy grants no view", async () => {
   }
 });
 test("distinguish absent, incomplete and configured policy without leaking identifiers", async () => {
-  const view = value => shippingOverview(context, policies({ owner_type: "CHOP_CHOW", shipping: value }));
+  const view = value => shippingOverview(context, policies({ owner_type: "CHOP_CHOW", shipping: value, vendor_mappings:[{ inventory:id, vendor:actor, approved:true, sku:"TEST", unit:"each", pack:1, cost:200, freight:100 }] }));
   assert.deepEqual(await view(), { store, state: "UNSET" });
   for (const change of [{ inventory: [] }, { destinations: ["bad"] }, { cents: -1 }, { tax_bps: 10001 }, { source: "OTHER" }]) {
     assert.deepEqual(await view({ ...shipping, ...change }), { store, state: "INCOMPLETE" });
