@@ -272,6 +272,16 @@ test("store management preserves listing, staff, and purchasing role boundaries"
       destinations:["NC-27701"], preparation:2, transit:4 };
     assert.equal((await request(null, planner)).status,401);
     assert.equal((await request(delegate, planner)).status,403);
+    const { StoreInventoryV2 } = require("../model/storeInventoryV2");
+    const item = new mongoose.Types.ObjectId();
+    await mongoose.model("Item").collection.insertOne({ _id:item, item_name:"Test bowl", item_type:"Utensil" });
+    const offer = { item, currency:"USD", price_cents:1200, is_private:false, migration_status:"VERIFIED" };
+    const inserted = await StoreInventoryV2.collection.insertMany([
+      { ...offer, store:firstStore }, { ...offer, store:otherStore }
+    ]);
+    assert.deepEqual((await request(owner, planner)).body.offers.slice(1), [{
+      id:String(inserted.insertedIds[0]), itemId:String(item), type:"Utensil", name:"Test bowl", price:1200, discount:0
+    }]);
     assert.equal((await request(owner, planner, "POST", { plan })).body.contribution,676);
     assert.equal((await request(owner, planner, "PUT", { plan, revision:0 })).status,403);
     process.env.SHIPPING_DRAFT_EDITS_ENABLED = "true";

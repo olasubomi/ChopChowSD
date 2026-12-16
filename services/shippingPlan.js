@@ -52,9 +52,10 @@ async function planner(req, res) {
     }));
     leads.unshift({ id:"sample", name:"Sample vendor · simulation only" });
     const rows = await StoreInventoryV2.find({ store, currency:"USD", migration_status:"VERIFIED",
-      is_private:false }).populate("item","item_name").lean();
+      is_private:false }).populate("item","item_name item_type").lean();
     const offers = [sample, ...rows.filter(r => r.item && integer(r.price_cents)).map(r => ({
-      id:String(r._id), name:r.item.item_name, price:r.price_cents, discount:r.unit_discount_cents ?? 0
+      id:String(r._id), itemId:String(r.item._id), type:r.item.item_type,
+      name:r.item.item_name, price:r.price_cents, discount:r.unit_discount_cents ?? 0
     }))];
     const revision = policy.shipping_draft?.revision ?? 0;
     const editable = process.env.SHIPPING_DRAFT_EDITS_ENABLED === "true";
