@@ -321,10 +321,24 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     const inventory = async () => (await request(owner, "/stores/inventory-v2/managed-stores")).body.stores.length;
     const orders = async actor => (await require("../services/supplierFulfillment").listOrders(actor)).assigned;
     assert.equal(await inventory(), 1);
+    const catalog = "/stores/" + firstStore + "/inventory-v2/catalog";
+    const salt = new mongoose.Types.ObjectId();
+    await mongoose.model("Item").collection.insertMany([
+      { _id:salt, item_name:"salt", item_type:"Product", item_status:[{status:"Public"}] },
+      { item_name:"Hidden", item_type:"Product", item_status:[{status:"Public"}, {status:"Private"}] },
+      { item_name:"Recipe", item_type:"Recipe", item_status:[{status:"Public"}] }
+    ]);
+    assert.equal((await request(null, catalog)).status, 401);
+    assert.equal((await request(owner, catalog + "?after=bad")).status, 400);
+    assert.deepEqual((await request(owner, catalog)).body, {
+      items:[{id:String(salt), name:"salt", type:"Product"}], next:null
+    });
+    assert.deepEqual((await request(owner, catalog + "?after=" + salt)).body.items, []);
     assert.equal(await orders(String(owner)), false);
     assert.equal(await orders(String(delegate)), true);
     assert.equal((await save({ revision: 1, inventory: false, fulfillment: true })).body.revision, 2);
     assert.equal(await inventory(), 0);
+    assert.equal((await request(owner, catalog)).status, 403);
     assert.equal(await orders(String(owner)), true);
     assert.equal((await save({ revision: 2, inventory: false })).body.revision, 3);
     assert.equal(await orders(String(owner)), false);
