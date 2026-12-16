@@ -82,9 +82,11 @@ async function inventoryCatalog(after) {
   const limit = 250;
   const filter = { "item_status.status": /^public$/i };
   if (after !== undefined) filter._id = { $gt: reference(after) };
-  const rows = await Item.find(filter).select(itemFields).sort({ _id: 1 }).limit(limit + 1).lean();
+  const rows = await Item.find(filter).select(itemFields + " itemImage0").sort({ _id: 1 }).limit(limit + 1).lean();
   const items = rows.slice(0, limit).filter(isPurchasableItem).map(row => ({
-    id: String(row._id), name: row.item_name, type: row.item_type
+    id: String(row._id), name: row.item_name, type: row.item_type,
+    ...(/^https:\/\/res\.cloudinary\.com\/[\w-]+\/image\/upload\/[^?#]+$/.test(row.itemImage0)
+      ? { image: row.itemImage0 } : {})
   }));
   return { items, next: rows.length > limit ? String(rows[limit - 1]._id) : null };
 }
