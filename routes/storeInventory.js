@@ -37,6 +37,7 @@ function handle(work, status = 200) {
 router.get("/inventory-v2/managed-stores", authenticate, handle(async (req, actor) => ({
   stores: await service.managedStores(actor)
 })));
+router.get("/:storeId/inventory-v2/catalog", authenticate, handle(req => service.inventoryCatalog(req.query.after)));
 router.get("/:storeId/inventory-v2", authenticate, handle(async (req, actor, store) => ({
   offers: await service.inventoryOffers(store)
 })));
