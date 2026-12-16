@@ -19,7 +19,7 @@ async function rows(items, session) {
     .session(session || null).populate("item", "item_name item_type item_status")
     .populate("store", "store_name status currency").lean();
   const stores = offers.filter(row => row.store).map(row => row.store._id);
-  const policies = await StoreCheckoutPolicy.find({ store: { $in: stores } }).session(session || null).lean();
+  const policies = await StoreCheckoutPolicy.find({ store: { $in: stores } }).select("+vendor_mappings").session(session || null).lean();
   return { offers, policies };
 }
 async function options(items, region) {
@@ -39,9 +39,9 @@ async function options(items, region) {
     }];
   });
 }
-async function quote(request, session) {
+async function quote(request, session, assignment) {
   const { offers, policies } = await rows(request.items.map(line => line.item), session);
-  return makeQuote(request, offers, policies);
+  return makeQuote(request, offers, policies, assignment);
 }
 async function verifiedCustomer(id) {
   if (!id || !await User.exists({ _id: objectId(id), isVerified: true })) reject(403, "Sign in with a verified Chop Chow account.");
@@ -55,10 +55,11 @@ async function save(customer, body, rawKey) {
   let group = await existing();
   if (!group && body.resume_only === true) reject(404, "Checkout could not be found.");
   if (!group) {
-    const { suppliers, fulfillment, quote_hash, ...amounts } = await quote(request);
+    const assignment = [];
+    const { suppliers, fulfillment, quote_hash, ...amounts } = await quote(request, null, assignment);
     if (quote_hash !== body.quote_hash) reject(409, "The supplier quote changed. Review the updated price before continuing.");
     try {
-      group = (await CheckoutGroup.create({ ...amounts, customer, idempotency_key, request_hash, quote_hash, fulfillment,
+      group = (await CheckoutGroup.create({ ...amounts, vendor_assignment:assignment.length ? assignment : undefined, customer, idempotency_key, request_hash, quote_hash, fulfillment,
         fulfillment_region: request.region, supplier_quotes: suppliers })).toObject();
     } catch (err) {
       if (err.code !== 11000) throw err;

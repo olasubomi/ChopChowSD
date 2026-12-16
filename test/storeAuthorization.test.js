@@ -266,6 +266,21 @@ test("store management preserves listing, staff, and purchasing role boundaries"
     assert.equal((await request(delegate, path)).status, 403);
     assert.deepEqual((await request(owner, "/stores/inventory-v2/managed-stores")).body.stores, []);
     assert.equal((await require("../services/supplierFulfillment").listOrders(String(owner))).assigned, false);
+    const planner = manage + "/shipping-plan";
+    const plan = { inventory:"sample", source:"SUPPLIER_DIRECT", lead:"sample", sku:"DEMO", pack:1, unit:"each",
+      cost:400, quantity:1, freight:350, handling:0, processing:73, fee:0, threshold:null, tax:0,
+      destinations:["NC-27701"], preparation:2, transit:4 };
+    assert.equal((await request(null, planner)).status,401);
+    assert.equal((await request(delegate, planner)).status,403);
+    assert.equal((await request(owner, planner, "POST", { plan })).body.contribution,676);
+    assert.equal((await request(owner, planner, "PUT", { plan, revision:0 })).status,403);
+    process.env.SHIPPING_DRAFT_EDITS_ENABLED = "true";
+    assert.equal((await request(owner, planner, "PUT", { plan, revision:0 })).body.revision,1);
+    assert.equal((await request(owner, planner, "PUT", { plan, revision:0 })).status,409);
+    assert.deepEqual((await request(owner, planner)).body.draft,plan);
+    assert.equal((await policies.findOne({store:firstStore})).shipping,undefined);
+    assert.equal((await StoreCheckoutPolicy.findOne({store:firstStore}).lean()).shipping_draft,undefined);
+    delete process.env.SHIPPING_DRAFT_EDITS_ENABLED;
     await policies.updateOne({ store: firstStore }, { $set: { pickup_enabled: true } });
     assert.equal((await request(owner, path)).status, 403);
   });

@@ -7,6 +7,7 @@ const { isCheckoutRegion } = require("../utils/checkoutRegion");
 // Currency amounts are stored in integer minor units, never floating-point dollars.
 const checkoutGroupSchema = new Schema({
   customer: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  vendor_assignment: { type: [Schema.Types.Mixed], default: undefined, immutable: true, select: false },
   idempotency_key: { type: String, required: true, unique: true, immutable: true },
   currency: { type: String, required: true, uppercase: true, match: /^[A-Z]{3}$/ },
   fulfillment_region: { type: String, required: true, validate: isCheckoutRegion },

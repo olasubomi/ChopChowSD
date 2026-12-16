@@ -51,6 +51,10 @@ const policySchema = new Schema({
   store: { ...id, ref: "Supplier", unique: true }, region: { type: String, validate: isCheckoutRegion, required: true },
   owner_type: { type: String, required: true, enum: ["CHOP_CHOW", "THIRD_PARTY"] },
   // Fulfillment access is assigned on the server-controlled checkout policy.
+  shipping_draft: { type: Schema.Types.Mixed, select: false },
+  shipping_draft_history: { type: [Schema.Types.Mixed], default: undefined, select: false },
+  vendor_mappings: { type: [new Schema({ inventory: Schema.Types.ObjectId, vendor: Schema.Types.ObjectId,
+    sku: String, pack: Number, unit: String, cost: Number, freight: Number, approved: Boolean }, { _id:false })], default: undefined, select:false },
   order_managers: { type: [{ type: Schema.Types.ObjectId, ref: "User" }], default: undefined, select: false },
   supplier_access: { type: [new Schema({ user: Schema.Types.ObjectId, inventory: Boolean, fulfillment: Boolean }, { _id: false })], default: undefined, select: false },
   access_revision: { type: Number, select: false },
