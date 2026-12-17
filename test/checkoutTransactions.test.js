@@ -289,6 +289,9 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     const a = one.body.offer;
     const b = two.body.offer;
     assert.equal(a.item_name, "Shared test item");
+    assert.equal(a.item_type, "Product");
+    const listed = (await request(firstManager, path(firstStore))).body.offers;
+    assert.equal(listed.find(row => row.id === a.id).item_type, "Product");
     assert.equal(a.item, b.item);
     assert.notEqual(a.store, b.store);
     assert.equal((await request(firstManager, path(firstStore), "POST", offerData)).status, 409);

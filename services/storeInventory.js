@@ -21,11 +21,12 @@ function revisionOf(offer) {
   return offer.revision ?? 0;
 }
 
-function represent(offer, itemName) {
+function represent(offer, item) {
   return {
     id: String(offer._id),
     item: String(offer.item),
-    item_name: itemName ?? "",
+    item_name: item?.item_name ?? "",
+    item_type: item?.item_type ?? null,
     store: String(offer.store),
     currency: offer.currency ?? null,
     price_cents: offer.price_cents ?? null,
@@ -93,9 +94,9 @@ async function inventoryCatalog(after) {
 
 async function inventoryOffers(store) {
   const offers = await StoreInventoryV2.find({ store: store._id }).sort("availability -updatedAt _id").lean();
-  const items = await Item.find({ _id: { $in: offers.map(offer => offer.item) } }).select("item_name").lean();
-  const names = new Map(items.map(item => [String(item._id), item.item_name]));
-  return offers.map(offer => represent(offer, names.get(String(offer.item))));
+  const items = await Item.find({ _id: { $in: offers.map(offer => offer.item) } }).select("item_name item_type").lean();
+  const byId = new Map(items.map(item => [String(item._id), item]));
+  return offers.map(offer => represent(offer, byId.get(String(offer.item))));
 }
 
 async function validateOffer(store, offer) {
@@ -119,7 +120,7 @@ async function createOffer(store, body) {
   const values = { ...offerValues(body), item: reference(body.item), store: store._id };
   const item = await validateOffer(store, values);
   const offer = await StoreInventoryV2.create(values);
-  return represent(offer, item.item_name);
+  return represent(offer, item);
 }
 
 async function changeOffer(store, id, body, unlist = false) {
@@ -132,14 +133,14 @@ async function changeOffer(store, id, body, unlist = false) {
   if (revision !== revisionOf(existing)) reject(409, "The offer changed. Reload it before saving.");
   const values = unlist ? { availability: "UNAVAILABLE" } : offerValues(body, existing);
   const item = unlist ?
-    await Item.findById(existing.item).select("item_name").lean() :
+    await Item.findById(existing.item).select("item_name item_type").lean() :
     await validateOffer(store, { ...existing, ...values });
   const expected = revision === 0 ? { $or: [{ revision: 0 }, { revision: { $exists: false } }] } : { revision };
   // Stock reservations and releases increment this same revision.
   const updated = await StoreInventoryV2.findOneAndUpdate({ ...identity, ...expected },
     { $set: values, $inc: { revision: 1 } }, { new: true, runValidators: true }).lean();
   if (!updated) reject(409, "The offer changed. Reload it before saving.");
-  return represent(updated, item?.item_name);
+  return represent(updated, item);
 }
 
 module.exports = { managedStores, managedStore, inventoryCatalog, inventoryOffers, createOffer, changeOffer };
