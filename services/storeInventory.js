@@ -79,13 +79,16 @@ async function managedStore(actor, id) {
 }
 
 // Use the same eligibility check as offer creation. Never return status history or supplier details.
-async function inventoryCatalog(after) {
+async function inventoryCatalog(after, grocery = false) {
   const limit = 250;
   const filter = { "item_status.status": /^public$/i };
   if (after !== undefined) filter._id = { $gt: reference(after) };
-  const rows = await Item.find(filter).select(itemFields + " itemImage0").sort({ _id: 1 }).limit(limit + 1).lean();
-  const items = rows.slice(0, limit).filter(isPurchasableItem).map(row => ({
+  const rows = await Item.find(filter).select(itemFields + " itemImage0" + (grocery ? " item_price" : "")).sort({ _id: 1 }).limit(limit + 1).lean();
+  const items = rows.slice(0, limit).filter(row => isPurchasableItem(row) ||
+    (grocery && row.item_type === "Other" && row.item_name && row.item_status?.at(-1)?.status?.toLowerCase() === "public")
+  ).map(row => ({
     id: String(row._id), name: row.item_name, type: row.item_type,
+    ...(grocery && Number.isFinite(row.item_price) && row.item_price > 0 ? { catalogPrice: row.item_price } : {}),
     ...(/^https:\/\/res\.cloudinary\.com\/[\w-]+\/image\/upload\/[^?#]+$/.test(row.itemImage0)
       ? { image: row.itemImage0 } : {})
   }));
