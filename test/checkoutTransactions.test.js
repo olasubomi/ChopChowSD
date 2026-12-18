@@ -24,6 +24,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
   const token = require("jsonwebtoken").sign({ id: customer }, process.env.SECRET);
   const express = require("express");
   const app = express().use(express.json()).use("/api/order", require("../routes/checkout").router)
+    .use("/api/items/catalog", require("../routes/groceryCatalog"))
     .use("/api/cart", require("../routes/cart")).use("/api/stores", require("../routes/store"));
   const server = await new Promise(resolve => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -41,6 +42,20 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.ok(res.ok, "Cart endpoint returned " + res.status);
     return res.json();
   }
+  await t.test("grocery search exposes only current public names and customer prices", async () => {
+    const hidden = new mongoose.Types.ObjectId();
+    await db.collection("items").insertOne({ _id:hidden, item_type:"Product", item_name:"Hidden",
+      item_status:[{status:"Public"},{status:"Private"}] });
+    const url = "http://127.0.0.1:" + server.address().port + "/api/items/catalog/grocery";
+    const result = await fetch(url);
+    assert.equal(result.status, 200);
+    const data = await result.json();
+    assert.equal(data.items.some(item => item.id === String(hidden)), false);
+    const rice = data.items.find(item => item.id === sample.items[0].item);
+    assert.deepEqual(rice, { id:sample.items[0].item, name:"Test rice", type:"Product", catalogPrice:6,
+      stores:[{ name:"Test Pantry", cents:600 }] });
+    assert.equal((await fetch(url+"?after=invalid")).status,400);
+  });
   for (const line of sample.items) await cartPost("addtocart", { item: line.item, storeId: line.store, quantity: 1, item_type: "Product" });
   const cart = await cartPost("cart", {});
   assert.equal(cart.data.data.length, 2);

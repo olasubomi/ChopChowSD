@@ -14,6 +14,7 @@ const memoryStorage = multer.memoryStorage();
 const upload_ = multer({ storage: memoryStorage });
 
 
+router.use("/catalog", require("./groceryCatalog"));
 router.get("/:page", ItemController.getAllItems);
 
 router.get('/user/:name', ItemController.getOneItem)
