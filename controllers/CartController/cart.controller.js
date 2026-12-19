@@ -1,3 +1,4 @@
+const { CheckoutError } = require("../../services/checkoutQuote");
 const CartService = require("../../services/cartService");
 const { Response } = require("http-status-codez");
 const { ErrorResponse, SuccessResponse } = require("../../lib/appResponse");
@@ -11,6 +12,7 @@ module.exports = {
                 .status(Response.HTTP_ACCEPTED)
                 .json(new SuccessResponse(data).recordCreated());
         } catch (error) {
+            if (error instanceof CheckoutError) return res.status(error.status).json({ message: error.message });
             console.log(error);
             return res
                 .status(Response.HTTP_INTERNAL_SERVER_ERROR)
@@ -26,6 +28,7 @@ module.exports = {
                 .status(Response.HTTP_ACCEPTED)
                 .json(new SuccessResponse(data).recordCreated());
         } catch (error) {
+            if (error instanceof CheckoutError) return res.status(error.status).json({ message: error.message });
             console.log(error);
             return res
                 .status(Response.HTTP_INTERNAL_SERVER_ERROR)
