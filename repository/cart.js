@@ -32,7 +32,6 @@ const addToCartList = async (payload) => {
                 estimated_time_of_arrival: new Date(),
             });
             cart = await order_items.save();
-            console.log("cart line 36 --cart repo", cart);
         }
         //saving cart list to mongoDb
 
@@ -43,7 +42,6 @@ const addToCartList = async (payload) => {
             cart_items: cart._id,
         });
 
-        console.log("cartlist line 30 --cart repo", cartlist);
         return await cartlist.save();
     } catch (error) {
         throw error;
@@ -158,13 +156,12 @@ const GetAllCartItems = async (id) => {
             // Find the order item and populate the store field
             let orderlistElement = await Order_items.findById(
                 element.cart_items
-            ).populate("store");
+            ).populate("store", "store_name");
             return orderlistElement;
         });
 
         // Wait for all promises to resolve
         arrayOfOrder = await Promise.all(orderPromises);
-        console.log("line 174 cart array", arrayOfOrder);
         // Return the array of order items
         return arrayOfOrder;
     } catch (error) {

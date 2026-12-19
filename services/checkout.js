@@ -16,13 +16,13 @@ const intentStatuses = [
 
 async function rows(items, session) {
   const offers = await Inventory.find({ item: { $in: items }, availability: "AVAILABLE", migration_status: "VERIFIED", is_private: false })
-    .session(session || null).populate("item", "item_name item_type item_status")
+    .session(session || null).populate("item", "item_name item_type item_status itemImage0")
     .populate("store", "store_name status currency").lean();
   const stores = offers.filter(row => row.store).map(row => row.store._id);
   const policies = await StoreCheckoutPolicy.find({ store: { $in: stores } }).select("+vendor_mappings").session(session || null).lean();
   return { offers, policies };
 }
-async function options(items, region) {
+async function eligibleOffers(items, region) {
   if (!Array.isArray(items) || !items.length || items.length > 100) reject(400, "Choose 1 to 100 basket items.");
   if (region !== undefined && !isCheckoutRegion(region)) reject(400, "Choose a valid region.");
   const { offers, policies } = await rows(items.map(objectId));
@@ -31,13 +31,29 @@ async function options(items, region) {
     const policy = byStore.get(String(row.store?._id));
     if (!available(row, policy, region ?? policy?.region)) return [];
     return [{
-      item: String(row.item._id), store: String(row.store._id), store_name: row.store.store_name, item_name: row.item.item_name,
-      unit_price_cents: row.price_cents, currency: row.currency, region: policy.region,
+      row, region: policy.region,
       shipping_enabled: canShip(row, policy),
       pickup_enabled: policy.pickup_enabled === true,
       delivery_enabled: Array.isArray(policy.delivery_postcodes) && policy.delivery_postcodes.some(zip => typeof zip === "string" && /^\d{5}$/.test(zip))
     }];
   });
+}
+async function options(items, region) {
+  return (await eligibleOffers(items, region)).map(({ row, ...methods }) => ({
+    item: String(row.item._id), store: String(row.store._id), store_name: row.store.store_name, item_name: row.item.item_name,
+    unit_price_cents: row.price_cents, currency: row.currency, ...methods
+  }));
+}
+
+// Internal snapshots only. Checkout still quotes and reserves against live inventory.
+async function cartOffers(items) {
+  const offers = await eligibleOffers(items);
+  return new Map(offers.filter(o => o.pickup_enabled || o.delivery_enabled || o.shipping_enabled)
+    .map(({ row }) => [row.item._id + ":" + row.store._id, {
+      limit: row.stock_policy === "TRACKED" ? Math.min(999, row.quantity_in_stock) : 999,
+      fields: { item_Name: row.item.item_name, item_type: row.item.item_type,
+        item_image: row.item.itemImage0 || "", item_price: String(row.price_cents / 100) }
+    }]));
 }
 async function quote(request, session, assignment) {
   const { offers, policies } = await rows(request.items.map(line => line.item), session);
@@ -235,4 +251,4 @@ async function reconcile() {
     try { await refresh(group); } catch { console.warn("Staging checkout reconciliation deferred", String(group._id)); }
   }
 }
-module.exports = { normalize, options, quote, verifiedCustomer, save, owned, providerStatus, pay, settle, receipt, refresh, processEvent, reconcile };
+module.exports = { normalize, options, cartOffers, quote, verifiedCustomer, save, owned, providerStatus, pay, settle, receipt, refresh, processEvent, reconcile };

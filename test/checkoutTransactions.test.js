@@ -271,7 +271,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     await StoreCheckoutPolicy.updateOne({ store: firstStore }, { $addToSet: { order_managers: { $each: [firstManager, unverified] } } });
     await StoreCheckoutPolicy.updateOne({ store: secondStore }, { $addToSet: { order_managers: secondManager } });
     await db.collection("items").insertMany([
-      { _id: product, item_name: "Shared test item", item_type: "Product", item_available: false, item_status: [{ status: "Public" }] },
+      { _id: product, item_name: "Salt", itemImage0: "salt.jpg", item_type: "Product", item_available: false, item_status: [{ status: "Public" }] },
       { _id: privateProduct, item_name: "Private item", item_type: "Product", item_status: [{ status: "Private" }] }
     ]);
     const offerData = {
@@ -303,13 +303,40 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.equal(two.status, 201);
     const a = one.body.offer;
     const b = two.body.offer;
-    assert.equal(a.item_name, "Shared test item");
+    assert.equal(a.item_name, "Salt");
     assert.equal(a.item_type, "Product");
     const listed = (await request(firstManager, path(firstStore))).body.offers;
     assert.equal(listed.find(row => row.id === a.id).item_type, "Product");
     assert.equal(a.item, b.item);
     assert.notEqual(a.store, b.store);
     assert.equal((await request(firstManager, path(firstStore), "POST", offerData)).status, 409);
+    // A public catalog item can be stocked independently of its contributor.
+    const line = (storeId, quantity) => ({ item: a.item, storeId, quantity,
+      item_Name: "Stale label", item_image: "stale.jpg", item_type: "Meal", item_price: 0.01 });
+    const savedSalt = async () => (await cartPost("cart", {})).data.data
+      .filter(row => row.item === a.item)
+      .map(row => [row.store[0]._id, row.item_Name, row.item_type, row.item_price, row.quantity_of_item])
+      .sort((x, y) => x[0].localeCompare(y[0]));
+    const rejectedCart = async (route, payload, expected) => {
+      const res = await fetch("http://127.0.0.1:" + server.address().port + "/api/cart/" + route, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify(payload)
+      });
+      assert.equal(res.status, expected);
+    };
+    await cartPost("addtocart", line(firstStore, 1));
+    await cartPost("addMultipleItemsToCart", { items: [line(firstStore, 1), line(secondStore, 1)] });
+    const expectedSalt = [[firstStore, "Salt", "Product", "5", 2], [secondStore, "Salt", "Product", "7", 1]];
+    assert.deepEqual(await savedSalt(), expectedSalt);
+    const saved = (await cartPost("cart", {})).data.data.find(row => row.item === a.item);
+    assert.deepEqual(Object.keys(saved.store[0]).sort(), ["_id", "store_name"]);
+    assert.equal(saved.item_image, "salt.jpg");
+    await rejectedCart("addtocart", line(firstStore, 2), 409);
+    await rejectedCart("addtocart", line(firstStore, 0), 400);
+    await rejectedCart("addtocart", line(String(new mongoose.Types.ObjectId()), 1), 409);
+    assert.deepEqual(await savedSalt(), expectedSalt);
+    await rejectedCart("addMultipleItemsToCart", { items: [line(secondStore, 1), line(firstStore, 1), line(firstStore, 1)] }, 409);
+    assert.deepEqual(await savedSalt(), expectedSalt);
     const offerPath = path(firstStore) + "/" + a.id;
     assert.equal((await request(secondManager, offerPath, "DELETE", { revision: a.revision })).status, 403);
     assert.equal((await request(firstManager, path(firstStore) + "/" + b.id, "PATCH", { revision: b.revision, price_cents: 600 })).status, 404);
@@ -329,6 +356,10 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     const quote = await post("checkout/quote", basket);
     assert.equal(quote.status, 200);
     assert.deepEqual(quote.data.suppliers.map(supplier => supplier.line_items[0].unit_price_cents), [latest.price_cents, 700]);
+    await cartPost("addtocart", line(firstStore, 1));
+    expectedSalt[0][3] = String(latest.price_cents / 100);
+    expectedSalt[0][4] = 3;
+    assert.deepEqual(await savedSalt(), expectedSalt);
     const order = await post("createOrder", { ...basket, quote_hash: quote.data.quote_hash }, "inventory-checkout-reservation");
     assert.equal(order.status, 200);
     const payment = { ...session, id: "cs_test_inventory", amount_total: quote.data.total_cents, client_reference_id: order.data.id };
@@ -346,6 +377,9 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.equal(restored.quantity_in_stock, 3);
     assert.equal(restored.availability, "UNAVAILABLE");
     assert.equal((await post("checkout/quote", basket)).status, 409);
+    await cartPost("deletefromcart", { item: a.item, storeId: firstStore });
+    await rejectedCart("addtocart", line(firstStore, 1), 409);
+    assert.deepEqual(await savedSalt(), [expectedSalt[1]]);
     const secondQuote = await post("checkout/quote", { ...basket, items: [basket.items[1]] });
     assert.equal(secondQuote.status, 200);
     assert.equal(secondQuote.data.suppliers[0].store, secondStore);

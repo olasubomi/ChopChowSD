@@ -10,38 +10,72 @@ const {
 const { findUser } = require("../repository/user");
 const mongoose = require("mongoose");
 
+const { cartOffers } = require("./checkout");
+const { objectId, reject } = require("./checkoutQuote");
 const { ObjectId } = mongoose.Types;
 
 function normalizeStore(value) {
     const id = value?._id || value;
     if (!id || (Array.isArray(id) && !id.length)) return null;
     if (Array.isArray(id) && id.length === 1) return normalizeStore(id[0]);
-    if (!/^[a-f\d]{24}$/i.test(String(id))) throw new Error("Invalid supplier");
+    if (!/^[a-f\d]{24}$/i.test(String(id))) reject(400, "Invalid supplier");
     return new ObjectId(String(id));
 }
 
 class CartService {
     static async addToCart(payload) {
-        const userId = new ObjectId(payload.user?._id || payload.user);
-        const user = await findUser({ _id: userId });
-        if (!user?.isVerified) throw new Error("A verified customer is required");
-        const quantity = Number(payload.quantity || 1);
-        if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999) throw new Error("Invalid quantity");
-        const store = normalizeStore(payload.storeId);
-        const links = await findCartUser({ user: userId });
-        const line = await findOrderList({ _id: { $in: links.map(link => link.cart_items) },
-            item: new ObjectId(payload.item), store: store || { $size: 0 } });
-        if (line) {
-            await updateItem({ _id: line._id }, { $inc: { quantity_of_item: quantity } });
-        } else {
-            await addToCartList({ ...payload, user: userId, quantity, storeId: store });
-        }
+        await this.addLines(payload.user, [payload]);
         return { message: "Added to cart successfully" };
     }
 
     static async addMultipleItemsToCart(payload) {
-        for (const item of payload.items) await this.addToCart({ ...item, user: payload.user });
+        await this.addLines(payload.user, payload.items);
         return { message: "Items processed successfully" };
+    }
+
+    static async addLines(customer, items) {
+        const userId = new ObjectId(customer?._id || customer);
+        const user = await findUser({ _id: userId });
+        if (!user?.isVerified) reject(403, "A verified customer is required");
+        if (!Array.isArray(items) || !items.length || items.length > 100) reject(400, "Choose 1 to 100 cart lines");
+        const lines = new Map();
+        const selected = new Set();
+        for (const input of items) {
+            const item = objectId(input?.item);
+            const storeId = normalizeStore(input.storeId);
+            const key = item + ":" + storeId;
+            const count = Number(input.quantity ?? 1);
+            if (!Number.isSafeInteger(count) || count < 1 || count > 999) reject(400, "Invalid quantity");
+            const quantity = (lines.get(key)?.quantity || 0) + count;
+            if (storeId) selected.add(item);
+            lines.set(key, { ...input, user: userId, item, storeId, quantity });
+        }
+        const offers = selected.size ? await cartOffers([...selected]) : new Map();
+        const links = await findCartUser({ user: userId });
+        const owned = { $in: links.map(link => link.cart_items) };
+
+        // Validate the entire request before changing any saved lines. Storeless drafts
+        // remain separate until the customer chooses a supplier.
+        const changes = [];
+        for (const [key, line] of lines) {
+            const offer = offers.get(key);
+            if (line.storeId && !offer) reject(409, "This supplier offer is unavailable");
+            const existing = await findOrderList({ _id: owned, item: new ObjectId(line.item),
+                store: line.storeId ? [line.storeId] : { $size: 0 } });
+            const limit = offer?.limit ?? 999;
+            if ((existing?.quantity_of_item || 0) + line.quantity > limit) reject(409, "Requested quantity unavailable");
+            changes.push({ line, existing, offer, limit });
+        }
+        for (const { line, existing, offer, limit } of changes) {
+            if (!existing) {
+                await addToCartList({ ...line, ...offer?.fields });
+                continue;
+            }
+            const update = { $inc: { quantity_of_item: line.quantity } };
+            if (offer) update.$set = offer.fields;
+            const saved = await updateItem({ _id: existing._id, quantity_of_item: { $lte: limit - line.quantity } }, update);
+            if (!saved) reject(409, "Cart changed. Review your cart and try again");
+        }
     }
 
     static async changeLine(payload, removeEntireLine) {
