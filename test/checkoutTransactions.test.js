@@ -489,4 +489,46 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.deepEqual((await receipt()).orders[0].tracking,tracking);
     assert.equal((await SupplierOrder.findById(order)).status_history.length,2);
   });
+  await t.test("first-party pickup uses verified utensil pricing despite conflicting legacy stock and price", async () => {
+    const item = oid(), store = oid(), region = "SAN_DIEGO_CA";
+    await db.collection("items").insertOne({ _id: item, item_name: "13 inch Cast Iron Pan",
+      item_type: "Utensil", item_status: [{ status: "Public" }] });
+    await db.collection("suppliers").insertOne({ _id: store, store_name: "Chop Chow Market US",
+      status: "PUBLIC", currency: { name: "USD" } });
+    await db.collection("inventories").insertOne({ item, storeId: [store], meal_price: "55", in_stock: true });
+    await db.collection("store_checkout_policies").insertOne({ store, region, owner_type: "CHOP_CHOW",
+      pickup_enabled: false, delivery_postcodes: [] });
+    await StoreInventoryV2.create({ item, store, currency: "USD", price_cents: 5000, tax_bps: 0,
+      stock_policy: "TRACKED", quantity_in_stock: 5, migration_status: "VERIFIED", availability: "UNAVAILABLE" });
+    const line = { item: String(item), store: String(store), quantity: 1 };
+    const basket = { method: "PICKUP", region, items: [line] };
+    const quote = () => post("checkout/quote", basket);
+    assert.equal((await quote()).status, 409);
+    await StoreInventoryV2.updateOne({ item, store }, { availability: "AVAILABLE" });
+    assert.equal((await quote()).status, 409);
+    await StoreCheckoutPolicy.updateOne({ store }, { pickup_enabled: true });
+    await cartPost("addtocart", { item: line.item, storeId: line.store, item_price: "55", quantity: 1 });
+    const saved = (await cartPost("cart", {})).data.data.find(row => row.item === line.item);
+    assert.equal(saved.store[0]._id, line.store);
+    assert.equal(saved.item_type, "Utensil");
+    assert.equal(saved.item_price, "50");
+    const review = await quote();
+    assert.equal(review.status, 200);
+    assert.equal(review.data.total_cents, 5000);
+    const created = await post("createOrder", { ...basket, quote_hash: review.data.quote_hash }, "first-party-pickup-pan");
+    assert.equal(created.status, 200);
+    const checkout = created.data.id;
+    const remote = { ...session, id: "cs_test_pan", amount_total: 5000, client_reference_id: checkout };
+    await service.pay(customer, checkout, { createSession: async () => remote });
+    const success = { ...remote, status: "complete", payment_status: "paid",
+      payment_intent: { id: "pi_pan", status: "succeeded", currency: "usd", amount_received: 5000 } };
+    await service.settle(checkout, success);
+    await service.settle(checkout, success);
+    const result = await service.receipt(await service.owned(customer, checkout));
+    assert.equal(result.status, "PAYMENT_VERIFIED");
+    assert.deepEqual(result.orders.map(order => order.store), [line.store]);
+    assert.equal((await StoreInventoryV2.findOne({ item, store })).quantity_in_stock, 4);
+    await StoreCheckoutPolicy.updateOne({ store }, { pickup_enabled: false });
+    assert.equal((await quote()).status, 409);
+  });
 });
