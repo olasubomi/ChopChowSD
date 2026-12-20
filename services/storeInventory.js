@@ -1,10 +1,9 @@
 "use strict";
-const { assigned } = require("./supplierPermissions");
+const { assignedStores } = require("./supplierPermissions");
 
 const { Supplier } = require("../db/dbMongo/config/db_buildSchema");
 const { Item } = require("../model/item");
 const { StoreInventoryV2 } = require("../model/storeInventoryV2");
-const { StoreCheckoutPolicy } = require("../model/supplierOrder");
 const { reject } = require("./checkoutQuote");
 const { isPurchasableInventory, isPurchasableItem, isPurchasableStore } = require("./inventoryAvailability");
 
@@ -65,14 +64,14 @@ function offerValues(input, previous = {}) {
 }
 
 async function managedStores(actor) {
-  const ids = await StoreCheckoutPolicy.distinct("store", assigned(actor, "inventory"));
+  const ids = await assignedStores(actor, "inventory");
   const stores = await Supplier.find({ _id: { $in: ids } }).select("store_name").sort("store_name _id").lean();
   return stores.map(store => ({ id: String(store._id), name: store.store_name }));
 }
 
 async function managedStore(actor, id) {
   const store = reference(id);
-  if (!await StoreCheckoutPolicy.exists({ store, ...assigned(actor, "inventory") })) reject(403, "This store is not assigned to you.");
+  if (!(await assignedStores(actor, "inventory", store)).length) reject(403, "This store is not assigned to you.");
   const record = await Supplier.findById(store).select("store_name status currency").lean();
   if (!record) reject(404, "Store not found.");
   return record;

@@ -1,9 +1,9 @@
 "use strict";
-const { assigned } = require("./supplierPermissions");
+const { assignedStores } = require("./supplierPermissions");
 
 const mongoose = require("mongoose");
 const { CheckoutGroup } = require("../model/checkoutGroup");
-const { SupplierOrder, StoreCheckoutPolicy } = require("../model/supplierOrder");
+const { SupplierOrder } = require("../model/supplierOrder");
 const { reject } = require("./checkoutQuote");
 
 const PAGE_SIZE = 25;
@@ -16,12 +16,8 @@ function parseId(value) {
   return new mongoose.Types.ObjectId(value);
 }
 
-function assignedStores(actor) {
-  return StoreCheckoutPolicy.distinct("store", assigned(actor, "fulfillment"));
-}
-
 async function listOrders(actor, before) {
-  const stores = await assignedStores(actor);
+  const stores = await assignedStores(actor, "fulfillment");
   const filter = { store: { $in: stores } };
   if (before !== undefined) filter._id = { $lt: parseId(before) };
   if (!stores.length) return { assigned: false, orders: [], next: null };
@@ -59,7 +55,7 @@ async function listOrders(actor, before) {
 
 async function updateStatus(actor, id, target, tracking) {
   if (![...fulfillmentSteps.slice(1), "SHIPPED"].includes(target)) reject(400, "Unknown order action.");
-  const filter = { _id: parseId(id), store: { $in: await assignedStores(actor) } };
+  const filter = { _id: parseId(id), store: { $in: await assignedStores(actor, "fulfillment") } };
   const order = await SupplierOrder.findOne(filter).select("checkout").lean();
   if (!order) reject(404, "Supplier order unavailable.");
   const checkout = await CheckoutGroup.findOne({
