@@ -410,7 +410,15 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
         assert.equal((await post(approval,{},null,adminToken)).status,409);
         assert.equal(submissions,1);
         assert.deepEqual(await units(),[2,2]);
+        // A lost provider response must never trigger a new refund submission.
+        await SupplierOrder.updateOne({_id:left},{$unset:{refund_reference:1}});
+        stripe.findRefund = async (intent,id) => {
+          assert.deepEqual([intent,id],["pi_other",left]);
+          return refund.id;
+        };
         stripe.retrieveRefund = async () => refund;
+        assert.equal((await post(approval,{},null,adminToken)).data.status,"REFUNDED");
+        assert.equal(submissions,1);
         const event = {type:"refund.updated",livemode:false,data:{object:refund}};
         await Promise.all([service.processEvent(event),service.processEvent(event)]);
         assert.equal((await post(approval,{},null,adminToken)).status,409);

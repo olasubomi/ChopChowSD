@@ -133,8 +133,7 @@ async function pendingRefunds() {
   }));
 }
 
-// The server owns the allocation, payment reference and retry key. Never issue
-// a fresh request once Stripe's minimum idempotency retention may have elapsed.
+// An existing approval may only retrieve the original refund, even after a timeout.
 async function approveRefund(actor, id, gateway) {
   const orderId = objectId(id);
   const approval = await atomic(async session => {
@@ -142,21 +141,22 @@ async function approveRefund(actor, id, gateway) {
     if (!order || order.status !== "REFUND_PENDING") reject(409, "No pending refund.");
     const { group, allocation } = await purchase(order, session);
     if (order.refund_reference) return {reference:order.refund_reference};
+    if (order.refund_approved_at) return {lookup: group.payment_intent};
     if (group.status !== "PAYMENT_VERIFIED" || (group.supplier_refunded_cents || 0) + allocation.total_cents > group.total_cents) {
       reject(409, "Review the existing payment before retrying.");
     }
-    if (order.refund_approved_at) {
-      if (Date.now() - order.refund_approved_at.getTime() >= 23 * 3600000) reject(409, "Reconcile the original request with Stripe.");
-    } else {
-      await SupplierOrder.updateOne({_id: orderId, status:"REFUND_PENDING"}, {
-        $set: {refund_approved_by: actor, refund_approved_at: new Date()}
-      }, {session});
-    }
+    await SupplierOrder.updateOne({_id: orderId, status:"REFUND_PENDING"}, {
+      $set: {refund_approved_by: actor, refund_approved_at: new Date()}
+    }, {session});
     return {intent: group.payment_intent, amount: allocation.total_cents};
   });
   if (approval.reference) return confirmRefund(orderId, approval.reference, gateway);
+  if (approval.lookup) {
+    const reference = await gateway.findRefund(approval.lookup, orderId);
+    return confirmRefund(orderId, reference, gateway);
+  }
   const result = await gateway.createRefund(orderId, approval.intent, approval.amount);
-  if (result?.livemode !== false || !/^re_[a-zA-Z0-9]+$/.test(result.id || "")) reject(502, "Refund requires provider review.");
+  if (!result || (result.livemode !== undefined && result.livemode !== false) || !/^re_[a-zA-Z0-9]+$/.test(result.id || "")) reject(502, "Refund requires provider review.");
   if (result.metadata?.supplier_order !== orderId || result.amount !== approval.amount || result.payment_intent !== approval.intent) {
     reject(502, "Refund does not match this order.");
   }
