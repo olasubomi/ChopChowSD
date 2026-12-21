@@ -46,6 +46,20 @@ router.post("/checkout/:id/payment", ...signedIn((req, id) => service.pay(id, re
 const supplierPrompt = "Sign in to manage your store's orders.";
 router.get("/supplier-orders", ...signedIn((req, id) => fulfillment.listOrders(id, req.query.before), supplierPrompt));
 router.patch("/supplier-orders/:id", ...signedIn((req, id) => fulfillment.updateStatus(id, req.params.id, req.body?.status, req.body?.tracking), supplierPrompt));
+const cancellation = require("../services/pickupCancellation");
+const { requireVerifiedActor, requireStoreModerator } = require("../utils/middleware/storeAuthorization");
+function sandboxRefunds(req, res, next) {
+  if (!stripe.refundsEnabled()) return res.status(404).json({message:"Pickup refunds are unavailable."});
+  next();
+}
+router.post("/supplier-orders/:id/cancel", sandboxRefunds, ...signedIn(async (req, actor) => ({
+  id: req.params.id, status: await cancellation.requestCancellation(actor, req.params.id, req.body?.unavailable)
+})));
+const admin = [sandboxRefunds, requireVerifiedActor, requireStoreModerator];
+router.get("/pickup-refunds", ...admin, endpoint(async () => ({orders: await cancellation.pendingRefunds()})));
+router.post("/pickup-refunds/:id/approve", ...admin, endpoint(async req => ({
+  status: await cancellation.approveRefund(req.storeActor, req.params.id, stripe)
+})));
 const webhook = endpoint(async req => {
   await service.processEvent(stripe.webhookEvent(req.body, req.get("Stripe-Signature")));
   return { received: true };

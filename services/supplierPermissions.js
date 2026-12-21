@@ -6,21 +6,21 @@ const validId = id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
 // An explicit choice, including both switches off, supersedes legacy access.
 // Derive owner access from current membership on every request. Never persist an
 // inherited grant that would follow an owner after a store transfer.
-async function assignedStores(actor, capability, store) {
+async function assignedStores(actor, capability, store, session = null) {
   if (!actor || !["inventory", "fulfillment"].includes(capability)) return [];
-  const user = await User.findOne({ _id: actor, isVerified: true }).select("user_type").lean();
+  const user = await User.findOne({ _id: actor, isVerified: true }).session(session).select("user_type").lean();
   if (!user) return [];
   const rules = [{ order_managers: actor, "supplier_access.user": { $ne: actor } }];
   if ([user.user_type].flat().includes("supplier")) {
     const membership = await Supplier.find({
       ...(store && { _id: store }), $or: [{ store_owner: actor }, { store_sub_admins: actor }]
-    }).select("store_owner").lean();
+    }).session(session).select("store_owner").lean();
     const owned = membership.filter(row => String(row.store_owner) === String(actor));
     rules.push({ store: { $in: owned.map(row => row._id) } },
       { store: { $in: membership.map(row => row._id) },
         supplier_access: { $elemMatch: { user: actor, [capability]: true } } });
   }
-  return StoreCheckoutPolicy.distinct("store", { ...(store && { store }), $or: rules });
+  return StoreCheckoutPolicy.distinct("store", { ...(store && { store }), $or: rules }).session(session);
 }
 
 async function permissions(req, res) {

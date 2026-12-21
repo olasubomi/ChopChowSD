@@ -63,4 +63,17 @@ function webhookEvent(raw, signature) {
   }
   try { return JSON.parse(raw.toString("utf8")); } catch { reject(400, "Invalid event."); }
 }
-module.exports = { configured, createSession, retrieve, assertSession, webhookEvent };
+function refundsEnabled() {
+  return configured() && process.env.STAGING_PICKUP_REFUNDS === "true";
+}
+function createRefund(orderId, paymentIntent, amount) {
+  if (!refundsEnabled()) reject(403, "Sandbox refund approval is disabled.");
+  return stripe("refunds", new URLSearchParams({
+    payment_intent: paymentIntent, amount: String(amount), "metadata[supplier_order]": orderId
+  }), "pickup-refund-" + orderId);
+}
+function retrieveRefund(reference) {
+  if (!/^re_[a-zA-Z0-9]+$/.test(reference)) reject(400, "Invalid refund reference.");
+  return stripe("refunds/" + reference);
+}
+module.exports = { refundsEnabled, createRefund, retrieveRefund, configured, createSession, retrieve, assertSession, webhookEvent };
