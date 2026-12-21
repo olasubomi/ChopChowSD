@@ -74,6 +74,28 @@ function createRefund(orderId, paymentIntent, amount) {
 }
 function retrieveRefund(reference) {
   if (!/^re_[a-zA-Z0-9]+$/.test(reference)) reject(400, "Invalid refund reference.");
-  return stripe("refunds/" + reference);
+  return stripe("refunds/" + reference).then(async refund => {
+    // Stripe Refund responses can omit livemode. Bind that response to
+    // a test charge retrieved independently with the staging test key.
+    if (refund.livemode !== undefined) return refund;
+    if (refund.object !== "refund" || !/^ch_[a-zA-Z0-9]+$/.test(refund.charge || "")) {
+      reject(409, "No verifiable refund charge.");
+    }
+    const charge = await stripe("charges/" + refund.charge);
+    if (charge.object !== "charge" || charge.id !== refund.charge || charge.livemode !== false ||
+        !charge.paid || !refund.payment_intent || charge.payment_intent !== refund.payment_intent ||
+        charge.currency !== refund.currency || (refund.status === "succeeded" &&
+        (!Number.isSafeInteger(charge.amount_refunded) || charge.amount_refunded < refund.amount))) {
+      reject(409, "The refund charge needs review.");
+    }
+    return {...refund, livemode:charge.livemode};
+  });
 }
-module.exports = { refundsEnabled, createRefund, retrieveRefund, configured, createSession, retrieve, assertSession, webhookEvent };
+async function findRefund(intent, orderId) {
+  if (!/^pi_[a-zA-Z0-9]+$/.test(intent)) reject(409, "Unknown payment.");
+  const list = await stripe("refunds?payment_intent=" + intent + "&limit=100");
+  const matches = list.data?.filter(r => r.payment_intent === intent && r.metadata?.supplier_order === orderId);
+  if (list.has_more !== false || matches?.length !== 1) reject(409, "Review the original refund in Stripe.");
+  return matches[0].id;
+}
+module.exports = { findRefund, refundsEnabled, createRefund, retrieveRefund, configured, createSession, retrieve, assertSession, webhookEvent };

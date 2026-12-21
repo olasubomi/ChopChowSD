@@ -16,7 +16,7 @@ test("sandbox pickup refunds require explicit enablement and reuse one order key
   const calls = [];
   t.mock.method(global, "fetch", async (url, request) => {
     calls.push({url, request});
-    return {ok:true, json:async () => ({id:"re_fixture"})};
+    return {ok:true, json:async () => ({id:"re_fixture",livemode:false})};
   });
   const order = "a".repeat(24);
   const create = () => stripe.createRefund(order,"pi_fixture",525);
@@ -41,4 +41,35 @@ test("sandbox pickup refunds require explicit enablement and reuse one order key
   await stripe.retrieveRefund("re_fixture");
   assert.equal(calls[2].request.method,"GET");
   assert.equal(calls[2].url,"https://api.stripe.com/v1/refunds/re_fixture");
+});
+
+test("recover an existing refund with no mode field through a matching test charge using GET only",async t => {
+  const env = {...process.env};
+  process.env.STAGING_MODE = "true";
+  process.env.STRIPE_TEST_SECRET_KEY = "sk_test_fixture";
+  t.after(() => {
+    for (const key of ["STAGING_MODE","STRIPE_TEST_SECRET_KEY"]) {
+      if (env[key] === undefined) delete process.env[key];
+      else process.env[key] = env[key];
+    }
+  });
+  const refund = {object:"refund", id:"re_a", charge:"ch_a", payment_intent:"pi_a", currency:"usd",
+    amount:700, status:"succeeded", metadata:{supplier_order:"order"}};
+  const charge = {object:"charge", id:"ch_a", payment_intent:"pi_a", paid:true, currency:"usd",
+    amount_refunded:700, livemode:false};
+  const calls = [];
+  t.mock.method(global, "fetch", async (url,request) => {
+    calls.push(request.method);
+    return {ok:true, json:async()=>url.includes("refunds?") ? {data:[refund],has_more:false} :
+      url.endsWith("/charges/ch_a") ? charge : refund};
+  });
+  const id = await stripe.findRefund("pi_a","order");
+  assert.equal((await stripe.retrieveRefund(id)).livemode,false);
+  await assert.rejects(stripe.findRefund("pi_a","another"),{status:409});
+  charge.livemode = true;
+  await assert.rejects(stripe.retrieveRefund(id),{status:409});
+  charge.livemode = false;
+  charge.amount_refunded = 0;
+  await assert.rejects(stripe.retrieveRefund(id),{status:409});
+  assert.deepEqual([...new Set(calls)],["GET"]);
 });
