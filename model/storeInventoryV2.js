@@ -29,6 +29,8 @@ const schema = new mongoose.Schema({
   migration_status: {
     type: String, enum: ["REVIEW", "VERIFIED"], default: "REVIEW"
   },
+  stock_review_required: Boolean,
+  pending_stockouts: { type: Number, min: 0 },
   revision: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 }
 }, { timestamps: true, collection: "store_inventories_v2" });
 

@@ -345,7 +345,15 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       ]}});
       await assert.rejects(requestCancellation(String(firstManager),left), {status:404});
       await StoreCheckoutPolicy.updateOne({store:firstStore}, {$unset:{supplier_access:1}});
+      await assert.rejects(requestCancellation(String(firstManager), left, [1]), {status:400});
       assert.equal(await requestCancellation(String(firstManager),left),"REFUND_PENDING");
+      assert.equal(await requestCancellation(String(firstManager),left),"REFUND_PENDING");
+      const held = await StoreInventoryV2.findById(a.id);
+      assert.equal(held.pending_stockouts,1);
+      assert.equal(held.availability,"UNAVAILABLE");
+      const relist = (revision,extra) => request(firstManager,path(firstStore)+"/"+a.id,"PATCH",
+        {revision,availability:"AVAILABLE",...extra});
+      assert.equal((await relist(held.revision,{confirm_stock:true, quantity_in_stock:3})).status,409);
       await assert.rejects(updateStatus(firstManager,left,"ACCEPTED"), {status:409});
       const refund = {object:"refund", id:"re_first", livemode:false, payment_intent:"pi_other",
         amount:525, currency:"usd", status:"succeeded", metadata:{supplier_order:left}};
@@ -436,6 +444,13 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       await reconcileRefund(right,other.id,async () => other);
       assert.equal((await SupplierOrder.findById(right)).refund_cents,735);
       assert.equal((await read()).status,"REFUNDED");
+      const paused = await StoreInventoryV2.findById(a.id);
+      assert.equal(paused.availability,"UNAVAILABLE");
+      assert.equal(paused.pending_stockouts,0);
+      assert.equal((await StoreInventoryV2.findById(b.id)).availability,"AVAILABLE");
+      assert.equal((await relist(paused.revision,{})).status,409);
+      assert.equal((await relist(paused.revision,{confirm_stock:true})).status,409);
+      assert.equal((await relist(paused.revision,{confirm_stock:true,quantity_in_stock:3})).status,200);
       const historical = await require("../services/supplierFulfillment").listOrders(String(firstManager));
       assert.equal(historical.orders.find(row => row.id === left).status, "REFUNDED");
       assert.equal((await read()).orders.find(row => row.id === right).refund_cents, 735);

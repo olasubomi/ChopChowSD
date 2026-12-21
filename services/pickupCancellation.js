@@ -38,7 +38,7 @@ async function purchase(order, session) {
   return { group, allocation };
 }
 
-async function requestCancellation(actor, id) {
+async function requestCancellation(actor, id, unavailable) {
   await verifiedCustomer(actor);
   return atomic(async session => {
     const order = await SupplierOrder.findById(objectId(id)).session(session).lean();
@@ -47,9 +47,28 @@ async function requestCancellation(actor, id) {
     }
     if (order.status === "REFUND_PENDING") return order.status;
     if (order.status !== "AWAITING_ACCEPTANCE") reject(409, "Only an unaccepted pickup may be cancelled.");
-    await purchase(order, session);
+    const { allocation } = await purchase(order, session);
+    const missing = [];
+    if (String(order.customer) !== actor) {
+      const lines = allocation.line_items;
+      const indexes = unavailable ?? (lines.length === 1 ? [0] : []);
+      if (!Array.isArray(indexes) || !indexes.length || indexes.length > lines.length ||
+          new Set(indexes).size !== indexes.length ||
+          indexes.some(i => !Number.isInteger(i) || i < 0 || i >= lines.length)) {
+        reject(400, "Select the unavailable items in this pickup.");
+      }
+      for (const index of indexes) {
+        const line = lines[index];
+        const held = await StoreInventoryV2.updateOne({
+          _id: line.inventory, store: order.store, item: line.item
+        }, {$set: {availability: "UNAVAILABLE", stock_review_required: true},
+          $inc: {revision: 1, pending_stockouts: 1}}, {session});
+        if (!held.matchedCount) reject(409, "Inventory requires review.");
+        missing.push(line.inventory);
+      }
+    }
     const result = await SupplierOrder.updateOne({_id: order._id, status: order.status}, {
-      $set: {status: "REFUND_PENDING", cancellation_reason: String(order.customer) === actor ? "CUSTOMER" : "SUPPLIER_UNAVAILABLE"},
+      $set: {status: "REFUND_PENDING", unavailable_inventory: missing, cancellation_reason: String(order.customer) === actor ? "CUSTOMER" : "SUPPLIER_UNAVAILABLE"},
       $push: {status_history: {status: "REFUND_PENDING", changed_by: actor, changed_at: new Date()}}
     }, {session});
     if (!result.modifiedCount) reject(409, "Order changed during cancellation.");
@@ -83,10 +102,16 @@ async function reconcileRefund(id, reference, readRefund) {
       $push: {status_history: {status: "REFUNDED", changed_at: new Date()}}
     }, {session});
     if (!result.modifiedCount) reject(409, "Order changed during reconciliation.");
-    for (const line of allocation.line_items.filter(line => line.tracked)) {
+    const held = new Set((order.unavailable_inventory || []).map(String));
+    for (const line of allocation.line_items) {
+      const missing = held.has(String(line.inventory));
+      if (!line.tracked && !missing) continue;
       const update = await StoreInventoryV2.updateOne({
-        _id: line.inventory, store: order.store, item: line.item, stock_policy: "TRACKED"
-      }, {$inc: {quantity_in_stock: line.quantity, revision: 1}}, {session});
+        _id: line.inventory, store: order.store, item: line.item,
+        stock_policy: line.tracked ? "TRACKED" : "MADE_TO_ORDER",
+        ...(missing && {pending_stockouts: {$gt:0}, stock_review_required:true, availability:"UNAVAILABLE"})
+      }, {$inc: {revision: 1, ...(line.tracked && {quantity_in_stock:line.quantity}),
+        ...(missing && {pending_stockouts:-1})}}, {session});
       if (!update.matchedCount) reject(409, "Inventory requires review.");
     }
     const state = {supplier_refunded_cents: total};

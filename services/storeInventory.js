@@ -33,6 +33,7 @@ function represent(offer, item) {
     stock_policy: offer.stock_policy,
     quantity_in_stock: offer.quantity_in_stock ?? null,
     availability: offer.availability,
+    stock_review_required: !!offer.stock_review_required,
     revision: revisionOf(offer)
   };
 }
@@ -126,7 +127,7 @@ async function createOffer(store, body) {
 }
 
 async function changeOffer(store, id, body, unlist = false) {
-  validateBody(body, unlist ? ["revision"] : ["revision", ...fields]);
+  validateBody(body, unlist ? ["revision"] : ["revision", "confirm_stock", ...fields]);
   const { revision } = body;
   if (!Number.isSafeInteger(revision) || revision < 0) reject(400, "Reload the offer before saving changes.");
   const identity = { _id: reference(id), store: store._id };
@@ -134,6 +135,13 @@ async function changeOffer(store, id, body, unlist = false) {
   if (!existing) reject(404, "Offer not found in this store.");
   if (revision !== revisionOf(existing)) reject(409, "The offer changed. Reload it before saving.");
   const values = unlist ? { availability: "UNAVAILABLE" } : offerValues(body, existing);
+  if (existing.stock_review_required && values.availability === "AVAILABLE") {
+    if (existing.pending_stockouts > 0) reject(409, "Wait for the pickup refund before relisting.");
+    if (body.confirm_stock !== true || (existing.stock_policy === "TRACKED" && !Number.isSafeInteger(body.quantity_in_stock))) {
+      reject(409, "Confirm the physical stock before relisting.");
+    }
+    values.stock_review_required = false;
+  }
   const item = unlist ?
     await Item.findById(existing.item).select("item_name item_type").lean() :
     await validateOffer(store, { ...existing, ...values });

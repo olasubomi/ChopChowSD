@@ -7,6 +7,7 @@ function isPurchasableInventory(value) {
   const reasons = [];
   if (!value || typeof value !== "object") return { ok: false, reasons: ["INVALID_INVENTORY"] };
   if (value.availability !== "AVAILABLE") reasons.push("NOT_AVAILABLE");
+  if (value.stock_review_required) reasons.push("STOCK_REVIEW");
   if (!value.item || !value.store) reasons.push("MISSING_ITEM_OR_STORE");
   if (!Number.isSafeInteger(value.price_cents) || value.price_cents < 0)
     reasons.push("MISSING_OR_INVALID_PRICE");
