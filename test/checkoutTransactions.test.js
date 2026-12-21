@@ -217,6 +217,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       const repeated = await Promise.all([request(pantry, list + "/" + rice, target), request(pantry, list + "/" + rice, target)]);
       assert.ok(repeated.every(r => r.code === 200 && r.body.status === target));
     }
+    await assert.rejects(require("../services/pickupCancellation").requestCancellation(customer, rice), {status:409});
     assert.equal((await request(pantry, list + "/" + rice, "ACCEPTED")).body.status, "READY");
     assert.equal((await request(unverified, list + "/" + rice, "FULFILLED")).code, 403);
     assert.equal((await request(produce, list + "/" + rice, "FULFILLED")).code, 404);
@@ -256,7 +257,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.deepEqual((await request(pantry, list)).body.orders, []);
     assert.equal((await request(pantry, list + "/" + rice, "FULFILLED")).code, 409);
   });
-  await t.test("managers publish independent store offers and stale edits cannot overwrite reserved stock", async () => {
+  await t.test("managers publish independent store offers and stale edits cannot overwrite reserved stock", async t => {
     const firstManager = new mongoose.Types.ObjectId();
     const secondManager = new mongoose.Types.ObjectId();
     const unverified = new mongoose.Types.ObjectId();
@@ -310,6 +311,89 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.equal(a.item, b.item);
     assert.notEqual(a.store, b.store);
     assert.equal((await request(firstManager, path(firstStore), "POST", offerData)).status, 409);
+    await t.test("non-fixture cart and supplier cancellation restore only the confirmed refund allocation", async () => {
+      const {requestCancellation, reconcileRefund} = require("../services/pickupCancellation");
+      const {updateStatus} = require("../services/supplierFulfillment");
+      for (const storeId of [firstStore, secondStore]) {
+        await cartPost("addtocart", {item: a.item, storeId, quantity: 1, item_type: "Product"});
+      }
+      const lines = (await cartPost("cart", {})).data.data.filter(line => line.item === a.item);
+      assert.equal(lines.length, 2);
+      const pickup = {region: sample.region, method: "PICKUP", items: lines.map(line => ({
+        item: line.item, store: line.store[0]._id, quantity: line.quantity_of_item
+      }))};
+      const review = await post("checkout/quote", pickup);
+      assert.equal(review.status, 200);
+      assert.equal(review.data.total_cents, 1260);
+      const created = await post("createOrder", {...pickup, quote_hash:review.data.quote_hash}, "non-fixture-cancel-checkout");
+      assert.equal(created.status, 200);
+      const checkout = created.data.id;
+      const open = {...session, id:"cs_test_other", client_reference_id:checkout, amount_total:1260};
+      await service.pay(customer, checkout, {createSession:async () => open});
+      await service.settle(checkout, {...open,status:"complete",payment_status:"paid",
+        payment_intent:{id:"pi_other",status:"succeeded",currency:"usd",amount_received:1260}});
+      const read = async () => service.receipt(await service.owned(customer, checkout));
+      const orders = (await read()).orders;
+      const left = orders.find(o => o.store === firstStore).id;
+      const right = orders.find(o => o.store === secondStore).id;
+      const units = () => Promise.all([a,b].map(async offer => (await StoreInventoryV2.findById(offer.id)).quantity_in_stock));
+      assert.deepEqual(await units(), [2,2]);
+      await assert.rejects(requestCancellation(String(secondManager),left), {status:404});
+      await assert.rejects(requestCancellation(String(unverified),left), {status:403});
+      await StoreCheckoutPolicy.updateOne({store:firstStore}, {$set:{supplier_access:[
+        {user:firstManager,inventory:true,fulfillment:false}
+      ]}});
+      await assert.rejects(requestCancellation(String(firstManager),left), {status:404});
+      await StoreCheckoutPolicy.updateOne({store:firstStore}, {$unset:{supplier_access:1}});
+      assert.equal(await requestCancellation(String(firstManager),left),"REFUND_PENDING");
+      await assert.rejects(updateStatus(firstManager,left,"ACCEPTED"), {status:409});
+      const refund = {object:"refund", id:"re_first", livemode:false, payment_intent:"pi_other",
+        amount:525, currency:"usd", status:"succeeded", metadata:{supplier_order:left}};
+      const apply = (changes = {}) => reconcileRefund(left,refund.id,async () => ({...refund,...changes}));
+      for (const changes of [{amount:1260},{payment_intent:"pi_wrong"},{currency:"cad"},{livemode:true},
+        {metadata:{supplier_order:right}},{status:"failed"},{status:"pending"}]) {
+        await assert.rejects(apply(changes), {status:409});
+      }
+      assert.deepEqual(await units(), [2,2]);
+      assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
+      // A failed inventory write must roll the refund record and order back too.
+      const write = StoreInventoryV2.updateOne;
+      try {
+        StoreInventoryV2.updateOne = async () => ({matchedCount:0});
+        await assert.rejects(apply(), {status:409});
+      } finally { StoreInventoryV2.updateOne = write; }
+      assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
+      assert.deepEqual(await units(), [2,2]);
+      await Promise.all([apply(),apply()]);
+      await apply();
+      assert.deepEqual(await units(), [3,2]);
+      const partial = await read();
+      assert.equal(partial.status,"PAYMENT_VERIFIED");
+      assert.equal(partial.orders.find(o => o.id === left).status,"REFUNDED");
+      assert.equal(partial.orders.find(o => o.id === right).status,"AWAITING_ACCEPTANCE");
+      assert.equal((await service.owned(customer,checkout)).supplier_refunded_cents,525);
+      assert.equal((await SupplierOrder.findById(left)).refund_cents,525);
+      await assert.rejects(requestCancellation(String(otherCustomer),right), {status:404});
+      assert.equal(await requestCancellation(customer,right),"REFUND_PENDING");
+      assert.equal(await requestCancellation(customer,right),"REFUND_PENDING");
+      const other = {...refund,id:"re_second",amount:735,metadata:{supplier_order:right}};
+      // The full Stripe charge event can arrive before allocation-level reconciliation.
+      await service.settle(checkout, {...open,status:"complete",payment_status:"paid",
+        payment_intent:{id:"pi_other",status:"succeeded",currency:"usd",amount_received:1260,
+          latest_charge:{refunded:true}}});
+      assert.deepEqual(await units(), [3,2]);
+      await reconcileRefund(right,other.id,async () => other);
+      await reconcileRefund(right,other.id,async () => other);
+      assert.equal((await SupplierOrder.findById(right)).refund_cents,735);
+      assert.equal((await read()).status,"REFUNDED");
+      assert.equal((await service.owned(customer,checkout)).supplier_refunded_cents,1260);
+      assert.deepEqual(await units(), [3,3]);
+      for (const storeId of [firstStore, secondStore]) {
+        await cartPost("deletefromcart", {item: a.item, storeId});
+      }
+    });
+    // Refresh the revision after the disposable reservation and release.
+    a.revision = (await StoreInventoryV2.findById(a.id)).revision;
     // A public catalog item can be stocked independently of its contributor.
     const line = (storeId, quantity) => ({ item: a.item, storeId, quantity,
       item_Name: "Stale label", item_image: "stale.jpg", item_type: "Meal", item_price: 0.01 });
@@ -343,11 +427,11 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
     assert.equal((await request(firstManager, offerPath, "PATCH", { revision: a.revision, stock_policy: "MADE_TO_ORDER", quantity_in_stock: null })).status, 409);
 
     await StoreInventoryV2.updateOne({ _id: a.id }, { $set: { unit_discount_cents: 100 }, $unset: { revision: 1 } });
-    const discounted = await request(firstManager, offerPath, "PATCH", { revision: a.revision, price_cents: 99 });
+    const discounted = await request(firstManager, offerPath, "PATCH", { revision: 0, price_cents: 99 });
     assert.equal(discounted.status, 409);
     assert.match(discounted.body.message, /discount/i);
     const competing = await Promise.all([600, 650].map(price_cents =>
-      request(firstManager, offerPath, "PATCH", { revision: a.revision, price_cents })));
+      request(firstManager, offerPath, "PATCH", { revision: 0, price_cents })));
     assert.deepEqual(competing.map(result => result.status).sort(), [200, 409]);
     const latest = competing.find(result => result.status === 200).body.offer;
     const basket = { region: sample.region, method: "PICKUP", items: [
