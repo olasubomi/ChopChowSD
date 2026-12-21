@@ -55,6 +55,8 @@ function sandboxRefunds(req, res, next) {
 router.post("/supplier-orders/:id/cancel", sandboxRefunds, ...signedIn(async (req, actor) => ({
   id: req.params.id, status: await cancellation.requestCancellation(actor, req.params.id, req.body?.unavailable)
 })));
+router.get("/payment-review", requireVerifiedActor, requireStoreModerator,
+  endpoint(req => require("../services/paymentReview").paymentReview(req.query.before)));
 const admin = [sandboxRefunds, requireVerifiedActor, requireStoreModerator];
 router.get("/pickup-refunds", ...admin, endpoint(async () => ({orders: await cancellation.pendingRefunds()})));
 router.post("/pickup-refunds/:id/approve", ...admin, endpoint(async req => ({
