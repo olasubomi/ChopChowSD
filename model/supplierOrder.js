@@ -31,6 +31,9 @@ const supplierOrderSchema = new Schema({
   quote: { type: supplierQuoteSchema, required: true, immutable: true },
   status: { type: String, required: true, default: "AWAITING_ACCEPTANCE" },
   tracking: { type: new Schema({ carrier: String, number: String }, { _id: false }) },
+  cancellation_reason: { type: String, enum: ["CUSTOMER", "SUPPLIER_UNAVAILABLE"] },
+  refund_approved_by: { type: Schema.Types.ObjectId, ref: "User" },
+  refund_approved_at: Date,
   refund_reference: { type: String, select: false },
   refund_cents: { type: Number, min: 0, validate: Number.isSafeInteger },
   status_history: { type: [new Schema({

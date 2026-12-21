@@ -1,7 +1,6 @@
 "use strict";
 
-// Internal reconciliation only. No HTTP entry point or refund initiation.
-// The provider reader must retrieve an independently approved test refund.
+// Staging pickup only. Provider calls must stay outside retryable transactions.
 const mongoose = require("mongoose");
 const { CheckoutGroup } = require("../model/checkoutGroup");
 const { assignedStores } = require("./supplierPermissions");
@@ -50,7 +49,7 @@ async function requestCancellation(actor, id) {
     if (order.status !== "AWAITING_ACCEPTANCE") reject(409, "Only an unaccepted pickup may be cancelled.");
     await purchase(order, session);
     const result = await SupplierOrder.updateOne({_id: order._id, status: order.status}, {
-      $set: {status: "REFUND_PENDING"},
+      $set: {status: "REFUND_PENDING", cancellation_reason: String(order.customer) === actor ? "CUSTOMER" : "SUPPLIER_UNAVAILABLE"},
       $push: {status_history: {status: "REFUND_PENDING", changed_by: actor, changed_at: new Date()}}
     }, {session});
     if (!result.modifiedCount) reject(409, "Order changed during cancellation.");
@@ -75,7 +74,8 @@ async function reconcileRefund(id, reference, readRefund) {
     const total = (group.supplier_refunded_cents || 0) + amount;
     if (refund.payment_intent !== group.payment_intent || refund.amount !== amount ||
         refund.currency !== group.currency.toLowerCase() || total > group.total_cents ||
-        await SupplierOrder.exists({refund_reference: reference}).session(session)) {
+        (order.refund_reference && order.refund_reference !== reference) ||
+        await SupplierOrder.exists({_id: {$ne: orderId}, refund_reference: reference}).session(session)) {
       reject(409, "Refund allocation mismatch.");
     }
     const result = await SupplierOrder.updateOne({_id: order._id, status: "REFUND_PENDING"}, {
@@ -98,4 +98,57 @@ async function reconcileRefund(id, reference, readRefund) {
   });
 }
 
-module.exports = {requestCancellation, reconcileRefund};
+
+async function pendingRefunds() {
+  const pending = await SupplierOrder.find({status:"REFUND_PENDING"})
+    .sort({updatedAt:1}).limit(50).select("quote.store_name quote.total_cents quote.currency cancellation_reason refund_approved_at").lean();
+  return pending.map(order => ({
+    id: String(order._id), store_name: order.quote.store_name, total_cents: order.quote.total_cents,
+    currency: order.quote.currency, reason: order.cancellation_reason, approved: !!order.refund_approved_at
+  }));
+}
+
+// The server owns the allocation, payment reference and retry key. Never issue
+// a fresh request once Stripe's minimum idempotency retention may have elapsed.
+async function approveRefund(actor, id, gateway) {
+  const orderId = objectId(id);
+  const approval = await atomic(async session => {
+    const order = await SupplierOrder.findById(orderId).select("+refund_reference").session(session).lean();
+    if (!order || order.status !== "REFUND_PENDING") reject(409, "No pending refund.");
+    const { group, allocation } = await purchase(order, session);
+    if (order.refund_reference) return {reference:order.refund_reference};
+    if (group.status !== "PAYMENT_VERIFIED" || (group.supplier_refunded_cents || 0) + allocation.total_cents > group.total_cents) {
+      reject(409, "Review the existing payment before retrying.");
+    }
+    if (order.refund_approved_at) {
+      if (Date.now() - order.refund_approved_at.getTime() >= 23 * 3600000) reject(409, "Reconcile the original request with Stripe.");
+    } else {
+      await SupplierOrder.updateOne({_id: orderId, status:"REFUND_PENDING"}, {
+        $set: {refund_approved_by: actor, refund_approved_at: new Date()}
+      }, {session});
+    }
+    return {intent: group.payment_intent, amount: allocation.total_cents};
+  });
+  if (approval.reference) return confirmRefund(orderId, approval.reference, gateway);
+  const result = await gateway.createRefund(orderId, approval.intent, approval.amount);
+  if (result?.livemode !== false || !/^re_[a-zA-Z0-9]+$/.test(result.id || "")) reject(502, "Refund requires provider review.");
+  if (result.metadata?.supplier_order !== orderId || result.amount !== approval.amount || result.payment_intent !== approval.intent) {
+    reject(502, "Refund does not match this order.");
+  }
+  await SupplierOrder.updateOne({_id:orderId, status:"REFUND_PENDING", refund_reference:{$exists:false}},
+    {$set:{refund_reference:result.id}});
+  return confirmRefund(orderId, result.id, gateway);
+}
+
+async function confirmRefund(id, reference, gateway) {
+  const orderId = objectId(id);
+  const approved = await SupplierOrder.exists({_id: orderId, refund_approved_at: {$type:"date"},
+    $or: [{refund_reference: {$exists:false}}, {refund_reference: reference}]});
+  if (!approved) reject(409, "Administrator approval is required.");
+  const refund = await gateway.retrieveRefund(reference);
+  if (refund?.id === reference && refund.livemode === false && refund.metadata?.supplier_order === orderId &&
+      ["pending", "requires_action"].includes(refund.status)) return "REFUND_PENDING";
+  return reconcileRefund(orderId, reference, async () => refund);
+}
+
+module.exports = { requestCancellation, reconcileRefund, pendingRefunds, approveRefund, confirmRefund };

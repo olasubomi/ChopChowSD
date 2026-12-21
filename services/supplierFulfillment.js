@@ -30,9 +30,10 @@ async function listOrders(actor, before) {
       localField: "checkout",
       foreignField: "_id",
       as: "purchase",
-      pipeline: [{ $match: { status: "PAYMENT_VERIFIED" } }, { $project: { fulfillment: 1, orders: 1 } }]
+      pipeline: [{ $match: { status: { $in: ["PAYMENT_VERIFIED", "REFUNDED"] } } }, { $project: { fulfillment: 1, orders: 1, status: 1 } }]
     } },
     { $unwind: "$purchase" },
+    { $match: { $or: [{"purchase.status": "PAYMENT_VERIFIED"}, {status: {$in:["REFUND_PENDING","REFUNDED"]}, cancellation_reason: {$exists:true}}] } },
     { $match: { $expr: { $in: ["$_id", { $ifNull: ["$purchase.orders", []] }] } } },
     { $limit: PAGE_SIZE + 1 },
     { $project: {
@@ -50,7 +51,7 @@ async function listOrders(actor, before) {
     } }
   ]);
   const orders = rows.slice(0, PAGE_SIZE);
-  return { assigned: true, orders, next: rows.length > PAGE_SIZE ? orders[PAGE_SIZE - 1].id : null };
+  return { assigned: true, pickup_refunds_enabled: require("./stagingStripe").refundsEnabled(), orders, next: rows.length > PAGE_SIZE ? orders[PAGE_SIZE - 1].id : null };
 }
 
 async function updateStatus(actor, id, target, tracking) {

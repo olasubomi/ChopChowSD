@@ -364,6 +364,50 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       } finally { StoreInventoryV2.updateOne = write; }
       assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
       assert.deepEqual(await units(), [2,2]);
+      const stripe = require("../services/stagingStripe");
+      const administrator = new mongoose.Types.ObjectId();
+      await db.collection("users").insertOne({_id:administrator, isVerified:true, super_app_admin:true});
+      const adminToken = require("jsonwebtoken").sign({id:String(administrator)}, process.env.SECRET);
+      const approval = "pickup-refunds/" + left + "/approve";
+      const cancel = "supplier-orders/" + left + "/cancel";
+      const original = {...stripe};
+      try {
+        stripe.refundsEnabled = () => false;
+        assert.equal((await post(cancel, {})).status,404);
+        stripe.refundsEnabled = () => true;
+        stripe.configured = () => true;
+        assert.equal((await post(cancel, {}, null, null)).status,401);
+        assert.equal((await post(cancel, {})).data.status,"REFUND_PENDING");
+        assert.equal((await post(approval, {})).status,403);
+        const queue = async auth => fetch("http://127.0.0.1:" + server.address().port + "/api/order/pickup-refunds",
+          {headers:{Authorization:"Bearer " + auth}});
+        assert.equal((await queue(token)).status,403);
+        const pending = await (await queue(adminToken)).json();
+        assert.deepEqual(pending.orders.map(o => [o.id,o.reason,o.total_cents]),[[left,"SUPPLIER_UNAVAILABLE",525]]);
+        assert.equal(pending.orders[0].customer,undefined);
+        await assert.rejects(require("../services/pickupCancellation").confirmRefund(left,refund.id,stripe),{status:409});
+        let submissions = 0;
+        stripe.createRefund = async (id,intent,amount) => {
+          assert.deepEqual([id,intent,amount],[left,"pi_other",525]);
+          submissions++;
+          return {...refund, status:"pending"};
+        };
+        stripe.retrieveRefund = async () => ({...refund,status:"pending"});
+        assert.equal((await post(approval,{amount:1260},null,adminToken)).data.status,"REFUND_PENDING");
+        assert.equal((await post(approval,{},null,adminToken)).data.status,"REFUND_PENDING");
+        assert.equal(submissions,1);
+        assert.equal(String((await SupplierOrder.findById(left)).refund_approved_by),String(administrator));
+        assert.deepEqual(await units(),[2,2]);
+        stripe.retrieveRefund = async () => ({...refund,status:"failed"});
+        assert.equal((await post(approval,{},null,adminToken)).status,409);
+        assert.equal(submissions,1);
+        assert.deepEqual(await units(),[2,2]);
+        stripe.retrieveRefund = async () => refund;
+        const event = {type:"refund.updated",livemode:false,data:{object:refund}};
+        await Promise.all([service.processEvent(event),service.processEvent(event)]);
+        assert.equal((await post(approval,{},null,adminToken)).status,409);
+        assert.equal(submissions,1);
+      } finally { Object.assign(stripe, original); }
       await Promise.all([apply(),apply()]);
       await apply();
       assert.deepEqual(await units(), [3,2]);
@@ -374,7 +418,13 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       assert.equal((await service.owned(customer,checkout)).supplier_refunded_cents,525);
       assert.equal((await SupplierOrder.findById(left)).refund_cents,525);
       await assert.rejects(requestCancellation(String(otherCustomer),right), {status:404});
-      assert.equal(await requestCancellation(customer,right),"REFUND_PENDING");
+      const gateway = require("../services/stagingStripe");
+      const enabled = gateway.refundsEnabled;
+      try {
+        gateway.refundsEnabled = () => true;
+        assert.equal((await post("supplier-orders/" + right + "/cancel", {})).data.status, "REFUND_PENDING");
+        assert.equal((await SupplierOrder.findById(right)).cancellation_reason, "CUSTOMER");
+      } finally { gateway.refundsEnabled = enabled; }
       assert.equal(await requestCancellation(customer,right),"REFUND_PENDING");
       const other = {...refund,id:"re_second",amount:735,metadata:{supplier_order:right}};
       // The full Stripe charge event can arrive before allocation-level reconciliation.
@@ -386,6 +436,9 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       await reconcileRefund(right,other.id,async () => other);
       assert.equal((await SupplierOrder.findById(right)).refund_cents,735);
       assert.equal((await read()).status,"REFUNDED");
+      const historical = await require("../services/supplierFulfillment").listOrders(String(firstManager));
+      assert.equal(historical.orders.find(row => row.id === left).status, "REFUNDED");
+      assert.equal((await read()).orders.find(row => row.id === right).refund_cents, 735);
       assert.equal((await service.owned(customer,checkout)).supplier_refunded_cents,1260);
       assert.deepEqual(await units(), [3,3]);
       for (const storeId of [firstStore, secondStore]) {

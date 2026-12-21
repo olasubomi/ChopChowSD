@@ -208,11 +208,11 @@ async function settle(id, remote) {
   });
 }
 async function receipt(group) {
-  const orders = group.orders?.length ? await SupplierOrder.find({ checkout: group._id, customer: group.customer }).select("store status tracking").lean() : [];
+  const orders = group.orders?.length ? await SupplierOrder.find({ checkout: group._id, customer: group.customer }).select("store status tracking refund_cents").lean() : [];
   return { id: String(group._id), status: group.status, payment_state: group.payment_state, currency: group.currency, fulfillment: group.fulfillment,
     item_subtotal_cents: group.item_subtotal_cents, tax_cents: group.tax_cents, delivery_cents: group.delivery_cents,
     discount_cents: group.discount_cents, total_cents: group.total_cents, suppliers: group.supplier_quotes,
-    orders: orders.map(o => ({ id: String(o._id), store: String(o.store), status: o.status, tracking: o.tracking })), payment_configured: stripe.configured() };
+    orders: orders.map(o => ({ id: String(o._id), store: String(o.store), status: o.status, tracking: o.tracking, refund_cents: o.refund_cents })), pickup_refunds_enabled: stripe.refundsEnabled(), payment_configured: stripe.configured() };
 }
 async function refresh(group, gateway = stripe) {
   if (group.status === "DRAFT" && Date.now() - new Date(group.createdAt).getTime() > 12 * 3600000) {
@@ -235,6 +235,11 @@ async function refresh(group, gateway = stripe) {
 async function processEvent(event) {
   if (event.livemode !== false) return;
   const object = event.data?.object;
+  if (["refund.created", "refund.updated"].includes(event.type) && object?.metadata?.supplier_order &&
+      object.status === "succeeded" && stripe.configured()) {
+    await require("./pickupCancellation").confirmRefund(object.metadata.supplier_order, object.id, stripe);
+    return;
+  }
   let group;
   if (["checkout.session.completed","checkout.session.expired","checkout.session.async_payment_succeeded","checkout.session.async_payment_failed"].includes(event.type)) {
     group = await CheckoutGroup.findOne({ payment_reference: object.id }).lean();
