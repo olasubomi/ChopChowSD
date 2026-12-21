@@ -17,7 +17,7 @@ const schema = new mongoose.Schema({
     default: "UNCONFIRMED", required: true
   },
   quantity_in_stock: {
-    type: Number, min: 0, validate: Number.isSafeInteger, default: null
+    type: Number, min: 0, validate: value => value == null || Number.isSafeInteger(value), default: null
   },
   availability: {
     type: String, enum: ["AVAILABLE", "UNAVAILABLE"],
