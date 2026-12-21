@@ -390,6 +390,18 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
         const queue = async auth => fetch("http://127.0.0.1:" + server.address().port + "/api/order/pickup-refunds",
           {headers:{Authorization:"Bearer " + auth}});
         assert.equal((await queue(token)).status,403);
+        const ledger = (auth, suffix="") => fetch("http://127.0.0.1:"+server.address().port+"/api/order/payment-review"+suffix,
+          {headers: auth ? {Authorization:"Bearer "+auth} : {}});
+        assert.equal((await ledger()).status,401);
+        assert.equal((await ledger(token)).status,403);
+        assert.equal((await ledger(adminToken,"?before=bad")).status,400);
+        const report = await (await ledger(adminToken)).json();
+        const check = report.payments.find(row => row.id === checkout);
+        assert.deepEqual(check.issues,[]);
+        assert.equal(check.captured_cents,1260);
+        assert.equal(check.suppliers.find(o=>o.id===left).status,"REFUND_PENDING");
+        assert.ok(!JSON.stringify(report).includes("pi_other"));
+        assert.equal((await (await ledger(adminToken,"?before="+checkout)).json()).payments.some(row=>row.id===checkout),false);
         const pending = await (await queue(adminToken)).json();
         assert.deepEqual(pending.orders.map(o => [o.id,o.reason,o.total_cents]),[[left,"SUPPLIER_UNAVAILABLE",525]]);
         assert.equal(pending.orders[0].customer,undefined);
@@ -427,6 +439,8 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       await Promise.all([apply(),apply()]);
       await apply();
       assert.deepEqual(await units(), [3,2]);
+      const report = async () => (await require("../services/paymentReview").paymentReview()).payments.find(row => row.id === checkout);
+      assert.equal((await report()).remaining_cents,735);
       const partial = await read();
       assert.equal(partial.status,"PAYMENT_VERIFIED");
       assert.equal(partial.orders.find(o => o.id === left).status,"REFUNDED");
@@ -452,6 +466,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       await reconcileRefund(right,other.id,async () => other);
       assert.equal((await SupplierOrder.findById(right)).refund_cents,735);
       assert.equal((await read()).status,"REFUNDED");
+      assert.equal((await report()).remaining_cents,0);
       const paused = await StoreInventoryV2.findById(a.id);
       assert.equal(paused.availability,"UNAVAILABLE");
       assert.equal(paused.pending_stockouts,0);
@@ -624,6 +639,11 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       payment_intent:{id:"pi_ship",status:"succeeded",currency:"usd",amount_received:770}});
     const receipt = async () => service.receipt(await service.owned(customer,checkoutId));
     const order = (await receipt()).orders[0].id;
+    const ledger = await require("../services/paymentReview").paymentReview();
+    assert.ok(!JSON.stringify(ledger).includes("SECRET-SKU"));
+    const shippingRow = ledger.payments.find(row => row.id === checkoutId);
+    assert.deepEqual(shippingRow.issues,[]);
+    assert.equal(shippingRow.suppliers[0].delivery_cents,350);
     const tracking = {carrier:"UPS",number:"DEMO123456"};
     async function route(actor,status,details) {
       const res = await fetch("http://127.0.0.1:"+server.address().port+"/api/order/supplier-orders"+(status?"/"+order:""),{
