@@ -677,7 +677,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       status: "PUBLIC", currency: { name: "USD" } });
     await db.collection("inventories").insertOne({ item, storeId: [store], meal_price: "55", in_stock: true });
     await db.collection("store_checkout_policies").insertOne({ store, region, owner_type: "CHOP_CHOW",
-      pickup_enabled: false, delivery_postcodes: [] });
+      pickup_enabled: false, delivery_postcodes: [], delivery_cents: 0 });
     await StoreInventoryV2.create({ item, store, currency: "USD", price_cents: 5000, tax_bps: 0,
       stock_policy: "TRACKED", quantity_in_stock: 5, migration_status: "VERIFIED", availability: "UNAVAILABLE" });
     const line = { item: String(item), store: String(store), quantity: 1 };
