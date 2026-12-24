@@ -358,20 +358,7 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       const refund = {object:"refund", id:"re_first", livemode:false, payment_intent:"pi_other",
         amount:525, currency:"usd", status:"succeeded", metadata:{supplier_order:left}};
       const apply = (changes = {}) => reconcileRefund(left,refund.id,async () => ({...refund,...changes}));
-      for (const changes of [{amount:1260},{payment_intent:"pi_wrong"},{currency:"cad"},{livemode:true},
-        {metadata:{supplier_order:right}},{status:"failed"},{status:"pending"}]) {
-        await assert.rejects(apply(changes), {status:409});
-      }
-      assert.deepEqual(await units(), [2,2]);
-      assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
-      // A failed inventory write must roll the refund record and order back too.
-      const write = StoreInventoryV2.updateOne;
-      try {
-        StoreInventoryV2.updateOne = async () => ({matchedCount:0});
-        await assert.rejects(apply(), {status:409});
-      } finally { StoreInventoryV2.updateOne = write; }
-      assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
-      assert.deepEqual(await units(), [2,2]);
+      await assert.rejects(apply(), /Administrator approval/);
       const stripe = require("../services/stagingStripe");
       const administrator = new mongoose.Types.ObjectId();
       await db.collection("users").insertOne({_id:administrator, isVerified:true, super_app_admin:true});
@@ -422,6 +409,20 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
         assert.equal((await post(approval,{},null,adminToken)).status,409);
         assert.equal(submissions,1);
         assert.deepEqual(await units(),[2,2]);
+        for (const changes of [{amount:1260},{payment_intent:"pi_wrong"},{currency:"cad"},{livemode:true},
+          {metadata:{supplier_order:right}},{status:"failed"},{status:"pending"}]) {
+          await assert.rejects(apply(changes), {status:409});
+        }
+        assert.deepEqual(await units(), [2,2]);
+        assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
+        // A failed inventory write must roll the refund record and order back too.
+        const write = StoreInventoryV2.updateOne;
+        try {
+          StoreInventoryV2.updateOne = async () => ({matchedCount:0});
+          await assert.rejects(apply(), {status:409});
+        } finally { StoreInventoryV2.updateOne = write; }
+        assert.equal((await read()).orders.find(o => o.id === left).status,"REFUND_PENDING");
+        assert.deepEqual(await units(), [2,2]);
         // A lost provider response must never trigger a new refund submission.
         await SupplierOrder.updateOne({_id:left},{$unset:{refund_reference:1}});
         stripe.findRefund = async (intent,id) => {
@@ -457,6 +458,10 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       } finally { gateway.refundsEnabled = enabled; }
       assert.equal(await requestCancellation(customer,right),"REFUND_PENDING");
       const other = {...refund,id:"re_second",amount:735,metadata:{supplier_order:right}};
+      const pendingOther = async () => ({...other, status:"pending"});
+      await require("../services/pickupCancellation").approveRefund(String(administrator),right,{
+        createRefund:pendingOther, retrieveRefund:pendingOther
+      });
       // The full Stripe charge event can arrive before allocation-level reconciliation.
       await service.settle(checkout, {...open,status:"complete",payment_status:"paid",
         payment_intent:{id:"pi_other",status:"succeeded",currency:"usd",amount_received:1260,
@@ -464,7 +469,22 @@ test("HTTP checkout, concurrent submits, stock reservation, rollback, expiry and
       assert.deepEqual(await units(), [3,2]);
       await reconcileRefund(right,other.id,async () => other);
       await reconcileRefund(right,other.id,async () => other);
-      assert.equal((await SupplierOrder.findById(right)).refund_cents,735);
+      const saved = await SupplierOrder.findById(right).select("+refund_reference").lean();
+      assert.equal(saved.refund_cents,735);
+      const confirmations = saved.status_history.filter(e => e.status === "REFUNDED");
+      assert.equal(confirmations.length,1);
+      assert.equal(confirmations[0].source,"STRIPE");
+      assert.equal(confirmations[0].changed_by,undefined);
+      const validate = patch => SupplierOrder.hydrate({...saved,...patch}).validate();
+      await validate({});
+      delete confirmations[0].source;
+      await validate({}); // existing automatic confirmation, no migration
+      for (const patch of [{refund_reference:null},{refund_cents:1},{refund_approved_by:null},
+        {refund_approved_at:null},{cancellation_reason:null},{status:"REFUND_PENDING"}]) {
+        await assert.rejects(validate(patch), /changed_by/);
+      }
+      confirmations[0].status = "ACCEPTED";
+      await assert.rejects(validate({}), /changed_by/);
       assert.equal((await read()).status,"REFUNDED");
       assert.equal((await report()).remaining_cents,0);
       const paused = await StoreInventoryV2.findById(a.id);

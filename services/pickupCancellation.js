@@ -88,6 +88,9 @@ async function reconcileRefund(id, reference, readRefund) {
     const order = await SupplierOrder.findById(orderId).select("+refund_reference").session(session).lean();
     if (order?.status === "REFUNDED" && order.refund_reference === reference) return "REFUNDED";
     if (order?.status !== "REFUND_PENDING") reject(409, "No pending supplier refund.");
+    if (!order.refund_approved_by || !order.refund_approved_at || !order.cancellation_reason) {
+      reject(409, "Administrator approval is required.");
+    }
     const {group, allocation} = await purchase(order, session);
     const amount = allocation.total_cents;
     const total = (group.supplier_refunded_cents || 0) + amount;
@@ -99,7 +102,7 @@ async function reconcileRefund(id, reference, readRefund) {
     }
     const result = await SupplierOrder.updateOne({_id: order._id, status: "REFUND_PENDING"}, {
       $set: {status: "REFUNDED", refund_reference: reference, refund_cents: amount},
-      $push: {status_history: {status: "REFUNDED", changed_at: new Date()}}
+      $push: {status_history: {status: "REFUNDED", source: "STRIPE", changed_at: new Date()}}
     }, {session});
     if (!result.modifiedCount) reject(409, "Order changed during reconciliation.");
     const held = new Set((order.unavailable_inventory || []).map(String));
