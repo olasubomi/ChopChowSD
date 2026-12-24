@@ -11,47 +11,17 @@ exports.randomString = function (size = 15) {
   return Crypto.randomBytes(size).toString("base64").slice(0, size);
 };
 
-// Staging must fail closed before opening any database connection.
-if (process.env.STAGING_MODE !== "true") {
-  throw new Error("Staging deployment blocked: STAGING_MODE must be true");
-}
-const stagingUri = process.env.MONGO_URI_DEV || "";
-let stagingDbUrl;
-try {
-  stagingDbUrl = new URL(stagingUri);
-} catch {
-  throw new Error("Staging deployment blocked: invalid MONGO_URI_DEV");
-}
-if (
-  !["mongodb:", "mongodb+srv:"].includes(stagingDbUrl.protocol) ||
-  decodeURIComponent(stagingDbUrl.pathname) !== "/chopchow_staging" ||
-  decodeURIComponent(stagingDbUrl.username) !== "chopchow_staging_mailer"
-) {
-  throw new Error("Staging deployment blocked: database URI must use scoped staging credentials and chopchow_staging");
-}
-const stagingAppUrl = process.env.APP_URL || "";
-let stagingAppOrigin;
-try {
-  const parsed = new URL(stagingAppUrl);
-  if (parsed.protocol !== "https:" ||
-      !((parsed.hostname === "staging.chopchow.app") ||
-        (parsed.hostname.endsWith(".vercel.app") && parsed.hostname !== "chopchow.vercel.app"))) {
-    throw new Error("Staging frontend URL must be a staging-only HTTPS hostname");
-  }
-  stagingAppOrigin = parsed.origin;
-} catch {
-  throw new Error("Staging deployment blocked: APP_URL must be a staging-only HTTPS URL");
-}
+const config = require("./db/dbMongo/config/deployment").deployment(process.env);
 
 // Log only configuration presence, never credential values.
-console.log("Staging Gmail API configuration:", [
+console.log("Gmail API configuration:", [
   "GMAIL_OAUTH_CLIENT_ID",
   "GMAIL_OAUTH_CLIENT_SECRET",
   "GMAIL_OAUTH_REFRESH_TOKEN",
   "GMAIL_SENDER_EMAIL",
 ].every((key) => Boolean(process.env[key])) ? "present" : "incomplete");
 
-require("./db/dbMongo/config/db_connection");
+const connected = require("./db/dbMongo/config/db_connection")(config);
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -76,33 +46,13 @@ const { getDescription } = require("./repository/description");
 
 //----------------------------------------------------------------------------------
 app.set("view engine", "ejs");
-app.post("/api/order/stripe/webhook", express.raw({ type: "application/json", limit: "256kb" }), require("./routes/checkout").webhook);
+if (config.staging) app.post("/api/order/stripe/webhook", express.raw({ type: "application/json", limit: "256kb" }), require("./routes/checkout").webhook);
 app.use(express.json({ limit: "50mb" }));
 app.use(cookie());
 
-const whitelist = [
-  stagingAppOrigin,
-  "https://staging.chopchow.app",
-  "https://cc-next-mo0tm2122-olasubomis-projects-078efd3e.vercel.app",
-  "https://chopchow-92897seyl-olasubomis-projects-078efd3e.vercel.app",
-  "https://cc-next-7hwfm3jk5-olasubomis-projects-078efd3e.vercel.app",
-  "https://chopchow-8jr548t3s-olasubomis-projects-078efd3e.vercel.app",
-  "http://localhost:3000",
-  "http://localhost:3001",
-  "http://localhost:5000",
-  "https://www.chopchow.app",
-  "https://cc-next-dev.vercel.app/",
-  "https://chopchow-beeox2y92-chop-chow.vercel.app",
-  "https://cc-next-oty3f0zz0-chop-chow.vercel.app",
-  "moz-extension://67f7d6b1-d477-4066-9982-dc276a9f3386",
-];
-// Support Vercel preview deployments from our Chop Chow frontend project.
-// Do not allow arbitrary .vercel.app origins.
-const trustedChopChowPreview = /^https:\/\/chopchow-(?:git-[a-z0-9-]+|[a-z0-9]+)-olasubomis-projects-078efd3e\.vercel\.app$/;
-
 const corsOptions = {
   origin: function (origin, callback) {
-    if (!origin || whitelist.includes(origin) || trustedChopChowPreview.test(origin)) {
+    if (!origin || config.allowsOrigin(origin)) {
       callback(null, true);
     } else {
       callback(new Error("Not allowed by CORS"));
@@ -123,6 +73,7 @@ app.get("/error-test", (req, res, next) => {
 });
 
 //***********************************************************************************
+if (config.staging) app.use("/api/order", require("./routes/checkout").router);
 app.use("/api/order", orderRoutes);
 app.use("/facebook", facebook);
 app.use("/api/user", userRoutes);
@@ -162,11 +113,11 @@ const errorHandler = function (err, req, res, next) {
 };
 app.use(errorHandler);
 
-app.listen(port, () => console.log(`Listening on port ${port}`));
+connected.then(() => app.listen(port, () => console.log(`Listening on port ${port}`)));
 
 // Recover paid or expired reservations even if the browser closes or a callback is missed.
 let checkingPayments = false;
-setInterval(async () => {
+if (config.staging) setInterval(async () => {
   if (checkingPayments) return;
   checkingPayments = true;
   try { await require("./services/checkout").reconcile(); }

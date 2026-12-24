@@ -39,7 +39,18 @@ const supplierOrderSchema = new Schema({
   refund_cents: { type: Number, min: 0, validate: Number.isSafeInteger },
   status_history: { type: [new Schema({
     status: { type: String, required: true },
-    changed_by: { ...id, ref: "User" },
+    // Older provider confirmations predate source. Require the full audit trail
+    // before accepting an actorless event, including the private reference.
+    source: { type: String, enum: ["STRIPE"], validate() {
+      return this.status === "REFUNDED" && !this.changed_by;
+    } },
+    changed_by: { ...id, ref: "User", required() {
+      const order = this.ownerDocument();
+      return !(this.status === "REFUNDED" && order.status === "REFUNDED" &&
+        order.cancellation_reason && order.refund_approved_by && order.refund_approved_at &&
+        /^re_[A-Za-z0-9]+$/.test(order.refund_reference || "") &&
+        order.refund_cents > 0 && order.refund_cents === order.quote?.total_cents);
+    } },
     changed_at: { type: Date, required: true }
   }, { _id: false })], default: undefined },
   delivery_batch: { type: Schema.Types.ObjectId }
