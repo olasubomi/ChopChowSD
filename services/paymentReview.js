@@ -10,6 +10,21 @@ const money = n => Number.isSafeInteger(n) && n >= 0;
 const sum = (rows, key) => rows.reduce((n, row) => n + row[key], 0);
 const equal = (a,b) => a != null && b != null && String(a) === String(b);
 
+// Aggregation returns raw documents, including private fields. Only expose a
+// generic issue when the audit trail cannot support this allocation.
+function confirmedRefund(order, references) {
+  const ref = order.refund_reference;
+  if (typeof ref !== "string" || !/^re_[A-Za-z0-9]+$/.test(ref) || references.has(ref)) return false;
+  references.add(ref);
+  const events = Array.isArray(order.status_history)
+    ? order.status_history.filter(event => event?.status === "REFUNDED") : [];
+  const [event] = events;
+  return events.length === 1 && (event.source === undefined || event.source === "STRIPE") &&
+    !event.changed_by && order.refund_approved_by && order.refund_approved_at instanceof Date &&
+    event.changed_at instanceof Date && event.changed_at >= order.refund_approved_at &&
+    ["CUSTOMER","SUPPLIER_UNAVAILABLE"].includes(order.cancellation_reason);
+}
+
 // A ledger view of stored allocations. No fee schedule or payout authority is implied.
 function review(group, orders) {
   const quotes = group.supplier_quotes || [];
@@ -21,6 +36,7 @@ function review(group, orders) {
     const total = group[key === "subtotal_cents" ? "item_subtotal_cents" : key];
     if (!money(total) || total !== sum(quotes,key)) issues.add("Checkout totals differ");
   }
+  const references = new Set();
   const suppliers = quotes.map(q => {
     const order = orders.find(o => equal(o.store,q.store));
     if (!order || !group.orders?.some(id => equal(order._id,id)) || !equal(order.customer,group.customer) ||
@@ -32,7 +48,7 @@ function review(group, orders) {
     }
     const refunded = order?.refund_cents ?? 0;
     if (!money(refunded) || (order?.status === "REFUNDED" ?
-      refunded !== q.total_cents || !order.refund_reference : refunded !== 0)) issues.add("Unverified supplier refund");
+      refunded <= 0 || refunded !== q.total_cents || !confirmedRefund(order, references) : refunded !== 0)) issues.add("Unverified supplier refund");
     if (order?.delivery_batch && ["REFUND_PENDING","REFUNDED"].includes(order.status)) issues.add("Check delivery assignment");
     if (group.fulfillment?.method === "SHIPPING" && q.shipping_source === "SUPPLIER_DIRECT") {
       const sources = (group.vendor_assignment || []).filter(row => equal(row.store,q.store));
